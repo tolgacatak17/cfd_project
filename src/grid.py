@@ -47,16 +47,16 @@ class Grid2D:
         )
 
         # Physical field shapes, in NumPy (y, x) order.
-        self.pressure_shape = (ny, nx)
+        self.phi_shape = (ny, nx)
         self.u_shape = (ny, nx + 1)
         self.v_shape = (ny + 1, nx)
 
         # Padded field shapes, including ghost entries.
-        self.pressure_padded_shape = (ny + 2, nx + 2)
+        self.phi_padded_shape = (ny + 2, nx + 2)
         self.u_padded_shape = (ny + 2, nx + 1)
         self.v_padded_shape = (ny + 1, nx + 2)
 
         # Select physical entries from each padded array.
-        self.pressure_physical = (slice(1, -1), slice(1, -1))
+        self.phi_physical = (slice(1, -1), slice(1, -1))
         self.u_physical = (slice(1, -1), slice(None))
         self.v_physical = (slice(None), slice(1, -1))
