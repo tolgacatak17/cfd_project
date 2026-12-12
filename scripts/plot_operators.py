@@ -56,10 +56,10 @@ def make_fields(grid):
     v = np.zeros(grid.v_padded_shape)
     phi = np.zeros(grid.phi_padded_shape)
 
-    # Staggered coordinates in NumPy [j, i] order
-    x_u, y_u = np.meshgrid(grid.x_primary, grid.y_dual)
-    x_v, y_v = np.meshgrid(grid.x_dual, grid.y_primary)
-    x_phi, y_phi = np.meshgrid(grid.x_dual, grid.y_dual)
+    # Padded staggered coordinates in NumPy [j, i] order
+    x_u, y_u = np.meshgrid(grid.x_primary, grid.y_dual_with_ghosts)
+    x_v, y_v = np.meshgrid(grid.x_dual_with_ghosts, grid.y_primary)
+    x_phi, y_phi = np.meshgrid(grid.x_dual_with_ghosts, grid.y_dual_with_ghosts)
 
     def u_fn(x, y):
         """Evaluate the horizontal-velocity field."""
@@ -73,10 +73,10 @@ def make_fields(grid):
         """Evaluate the scalar field."""
         return np.sin(ax * x) * np.sin(by * y)
 
-    # Physical field values
-    u[grid.u_physical] = u_fn(x_u, y_u)
-    v[grid.v_physical] = v_fn(x_v, y_v)
-    phi[grid.phi_physical] = phi_fn(x_phi, y_phi)
+    # Analytic field values at physical and ghost locations
+    u[:] = u_fn(x_u, y_u)
+    v[:] = v_fn(x_v, y_v)
+    phi[:] = phi_fn(x_phi, y_phi)
     return u, v, phi, u_fn, v_fn, phi_fn, ax, by
 
 
@@ -84,13 +84,13 @@ def operator_results(grid):
     """Return operator labels, coordinates, discrete values, and exact values."""
     u, v, phi, u_fn, v_fn, phi_fn, ax, by = make_fields(grid)
 
-    # Operator output coordinates
+    # Physical operator-output coordinates
     x_phi, y_phi = np.meshgrid(grid.x_dual, grid.y_dual)
-    x_gx, y_gx = np.meshgrid(grid.x_primary[1:-1], grid.y_dual)
-    x_gy, y_gy = np.meshgrid(grid.x_dual, grid.y_primary[1:-1])
-    x_lphi, y_lphi = np.meshgrid(grid.x_dual[1:-1], grid.y_dual[1:-1])
-    x_lu, y_lu = np.meshgrid(grid.x_primary[1:-1], grid.y_dual[1:-1])
-    x_lv, y_lv = np.meshgrid(grid.x_dual[1:-1], grid.y_primary[1:-1])
+    x_gx, y_gx = np.meshgrid(grid.x_primary, grid.y_dual)
+    x_gy, y_gy = np.meshgrid(grid.x_dual, grid.y_primary)
+    x_lphi, y_lphi = np.meshgrid(grid.x_dual, grid.y_dual)
+    x_lu, y_lu = np.meshgrid(grid.x_primary[1:-1], grid.y_dual)
+    x_lv, y_lv = np.meshgrid(grid.x_dual, grid.y_primary[1:-1])
 
     # Analytic derivatives
     exact_divergence = (ax + by) * np.cos(ax * x_phi) * np.cos(by * y_phi)
@@ -120,39 +120,39 @@ def operator_results(grid):
         ("gradient_x",
          "x-gradient, $G_x(\\phi)$\n"
          "$\\phi(x,y)=\\sin(\\pi x)\\sin(\\pi y)$",
-         grid.x_primary[1:-1], grid.y_dual,
-         gradient_x(phi, grid), exact_gradient_x),
+         grid.x_primary, grid.y_dual,
+         gradient_x(phi, grid)[1:-1, :], exact_gradient_x),
         ("gradient_y",
          "y-gradient, $G_y(\\phi)$\n"
          "$\\phi(x,y)=\\sin(\\pi x)\\sin(\\pi y)$",
-         grid.x_dual, grid.y_primary[1:-1],
-         gradient_y(phi, grid), exact_gradient_y),
+         grid.x_dual, grid.y_primary,
+         gradient_y(phi, grid)[:, 1:-1], exact_gradient_y),
         ("laplace_phi",
          "Scalar Laplacian, $L(\\phi)=\\nabla^2\\phi$\n"
          "$\\phi(x,y)=\\sin(\\pi x)\\sin(\\pi y)$",
-         grid.x_dual[1:-1], grid.y_dual[1:-1],
+         grid.x_dual, grid.y_dual,
          laplace_phi(phi, grid), exact_laplace_phi),
         ("laplace_u",
          "u-velocity Laplacian, $L(u)=\\nabla^2u$\n"
          "$u(x,y)=\\sin(\\pi x)\\cos(\\pi y)$",
-         grid.x_primary[1:-1], grid.y_dual[1:-1],
+         grid.x_primary[1:-1], grid.y_dual,
          laplace_u(u, grid), exact_laplace_u),
         ("laplace_v",
          "v-velocity Laplacian, $L(v)=\\nabla^2v$\n"
          "$v(x,y)=\\cos(\\pi x)\\sin(\\pi y)$",
-         grid.x_dual[1:-1], grid.y_primary[1:-1],
+         grid.x_dual, grid.y_primary[1:-1],
          laplace_v(v, grid), exact_laplace_v),
         ("convective_u",
          "u-convection, $N_u=-\\mathbf{{u}}\\cdot\\nabla u$\n"
          "$u=\\sin(\\pi x)\\cos(\\pi y),\\quad "
          "v=\\cos(\\pi x)\\sin(\\pi y)$",
-         grid.x_primary[1:-1], grid.y_dual[1:-1],
+         grid.x_primary[1:-1], grid.y_dual,
          convective_u(u, v, grid), exact_convective_u),
         ("convective_v",
          "v-convection, $N_v=-\\mathbf{{u}}\\cdot\\nabla v$\n"
          "$u=\\sin(\\pi x)\\cos(\\pi y),\\quad "
          "v=\\cos(\\pi x)\\sin(\\pi y)$",
-         grid.x_dual[1:-1], grid.y_primary[1:-1],
+         grid.x_dual, grid.y_primary[1:-1],
          convective_v(u, v, grid), exact_convective_v),
     ]
 

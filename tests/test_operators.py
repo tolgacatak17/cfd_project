@@ -52,20 +52,16 @@ def rms_error(actual, expected):
 
 
 def build_padded_fields(grid, u_function, v_function, phi_function):
-    """Sample analytic fields at their staggered locations."""
-    # Padded arrays; physical values only
-    u = np.zeros(grid.u_padded_shape)
-    v = np.zeros(grid.v_padded_shape)
-    phi = np.zeros(grid.phi_padded_shape)
+    """Sample analytic fields at all padded staggered locations."""
+    # Padded staggered coordinates in NumPy [j, i] order
+    x_u, y_u = np.meshgrid(grid.x_primary, grid.y_dual_with_ghosts)
+    x_v, y_v = np.meshgrid(grid.x_dual_with_ghosts, grid.y_primary)
+    x_phi, y_phi = np.meshgrid(grid.x_dual_with_ghosts, grid.y_dual_with_ghosts)
 
-    # Staggered coordinates in NumPy [j, i] order
-    x_u, y_u = np.meshgrid(grid.x_primary, grid.y_dual)
-    x_v, y_v = np.meshgrid(grid.x_dual, grid.y_primary)
-    x_phi, y_phi = np.meshgrid(grid.x_dual, grid.y_dual)
-
-    u[grid.u_physical] = u_function(x_u, y_u)
-    v[grid.v_physical] = v_function(x_v, y_v)
-    phi[grid.phi_physical] = phi_function(x_phi, y_phi)
+    # Analytic values at physical and ghost locations
+    u = u_function(x_u, y_u)
+    v = v_function(x_v, y_v)
+    phi = phi_function(x_phi, y_phi)
 
     return u, v, phi
 
@@ -79,17 +75,17 @@ def test_shapes(grid):
     phi = np.zeros(grid.phi_padded_shape)
 
     check("divergence shape", divergence(u, v, grid).shape, (grid.ny, grid.nx))
-    check("gradient_x shape", gradient_x(phi, grid).shape, (grid.ny, grid.nx - 1))
-    check("gradient_y shape", gradient_y(phi, grid).shape, (grid.ny - 1, grid.nx))
-    check("laplace_phi shape", laplace_phi(phi, grid).shape, (grid.ny - 2, grid.nx - 2))
-    check("laplace_u shape", laplace_u(u, grid).shape, (grid.ny - 2, grid.nx - 1))
-    check("laplace_v shape", laplace_v(v, grid).shape, (grid.ny - 1, grid.nx - 2))
+    check("gradient_x shape", gradient_x(phi, grid).shape, grid.u_padded_shape)
+    check("gradient_y shape", gradient_y(phi, grid).shape, grid.v_padded_shape)
+    check("laplace_phi shape", laplace_phi(phi, grid).shape, grid.phi_shape)
+    check("laplace_u shape", laplace_u(u, grid).shape, (grid.ny, grid.nx - 1))
+    check("laplace_v shape", laplace_v(v, grid).shape, (grid.ny - 1, grid.nx))
 
     u_hat, v_hat = hat_velocities(u, v, grid)
     check("u_hat shape", u_hat.shape, (grid.ny, grid.nx))
     check("v_hat shape", v_hat.shape, (grid.ny, grid.nx))
-    check("convective_u shape", convective_u(u, v, grid).shape, (grid.ny - 2, grid.nx - 1))
-    check("convective_v shape", convective_v(u, v, grid).shape, (grid.ny - 1, grid.nx - 2))
+    check("convective_u shape", convective_u(u, v, grid).shape, (grid.ny, grid.nx - 1))
+    check("convective_v shape", convective_v(u, v, grid).shape, (grid.ny - 1, grid.nx))
 
 
 def test_linear_fields(grid):
@@ -109,9 +105,9 @@ def test_linear_fields(grid):
     check("divergence of linear velocity", divergence(u, v, grid),
           np.full(grid.phi_shape, 7.0))
     check("x-gradient of linear phi", gradient_x(phi, grid),
-          np.full((grid.ny, grid.nx - 1), 2.0))
+          np.full(grid.u_padded_shape, 2.0))
     check("y-gradient of linear phi", gradient_y(phi, grid),
-          np.full((grid.ny - 1, grid.nx), 3.0))
+          np.full(grid.v_padded_shape, 3.0))
     check("u interpolated to phi locations", u_hat, 2 * x_phi + 3 * y_phi)
     check("v interpolated to phi locations", v_hat, 4 * x_phi + 5 * y_phi)
 
@@ -129,30 +125,28 @@ def test_quadratic_fields(grid):
 
     x_phi, y_phi = np.meshgrid(grid.x_dual, grid.y_dual)
     expected_divergence = 2 * x_phi + 8 * y_phi
-    expected_gradient_x = np.broadcast_to(
-        10 * grid.x_primary[1:-1][None, :], (grid.ny, grid.nx - 1)
-    )
-    expected_gradient_y = np.broadcast_to(
-        12 * grid.y_primary[1:-1][:, None], (grid.ny - 1, grid.nx)
-    )
+    x_u, y_u = np.meshgrid(grid.x_primary, grid.y_dual_with_ghosts)
+    x_v, y_v = np.meshgrid(grid.x_dual_with_ghosts, grid.y_primary)
+    expected_gradient_x = 10 * x_u
+    expected_gradient_y = 12 * y_v
 
     check("divergence of quadratic velocity", divergence(u, v, grid), expected_divergence)
     check("x-gradient of quadratic phi", gradient_x(phi, grid), expected_gradient_x)
     check("y-gradient of quadratic phi", gradient_y(phi, grid), expected_gradient_y)
     check("laplacian of quadratic phi", laplace_phi(phi, grid),
-          np.full((grid.ny - 2, grid.nx - 2), 22.0))
+          np.full(grid.phi_shape, 22.0))
     check("laplacian of quadratic u", laplace_u(u, grid),
-          np.full((grid.ny - 2, grid.nx - 1), 6.0))
+          np.full((grid.ny, grid.nx - 1), 6.0))
     check("laplacian of quadratic v", laplace_v(v, grid),
-          np.full((grid.ny - 1, grid.nx - 2), 14.0))
+          np.full((grid.ny - 1, grid.nx), 14.0))
 
     x_u = grid.x_primary[1:-1][None, :]
-    y_u = grid.y_dual[1:-1][:, None]
+    y_u = grid.y_dual[:, None]
     u_at_u = x_u**2 + 2 * y_u**2
     v_at_u = 3 * x_u**2 + 4 * y_u**2 + 3 * grid.dx**2 / 4 + grid.dy**2
     expected_convective_u = -(u_at_u * 2 * x_u + v_at_u * 4 * y_u)
 
-    x_v = grid.x_dual[1:-1][None, :]
+    x_v = grid.x_dual[None, :]
     y_v = grid.y_primary[1:-1][:, None]
     u_at_v = x_v**2 + 2 * y_v**2 + grid.dx**2 / 4 + grid.dy**2 / 2
     v_at_v = 3 * x_v**2 + 4 * y_v**2
@@ -181,11 +175,11 @@ def smooth_errors(nx, ny):
 
     # Operator output coordinates
     x_phi, y_phi = np.meshgrid(grid.x_dual, grid.y_dual)
-    x_gx, y_gx = np.meshgrid(grid.x_primary[1:-1], grid.y_dual)
-    x_gy, y_gy = np.meshgrid(grid.x_dual, grid.y_primary[1:-1])
-    x_lphi, y_lphi = np.meshgrid(grid.x_dual[1:-1], grid.y_dual[1:-1])
-    x_lu, y_lu = np.meshgrid(grid.x_primary[1:-1], grid.y_dual[1:-1])
-    x_lv, y_lv = np.meshgrid(grid.x_dual[1:-1], grid.y_primary[1:-1])
+    x_gx, y_gx = np.meshgrid(grid.x_primary, grid.y_dual)
+    x_gy, y_gy = np.meshgrid(grid.x_dual, grid.y_primary)
+    x_lphi, y_lphi = np.meshgrid(grid.x_dual, grid.y_dual)
+    x_lu, y_lu = np.meshgrid(grid.x_primary[1:-1], grid.y_dual)
+    x_lv, y_lv = np.meshgrid(grid.x_dual, grid.y_primary[1:-1])
 
     u_hat, v_hat = hat_velocities(u, v, grid)
     exact_u_hat = u_function(x_phi, y_phi)
@@ -217,8 +211,8 @@ def smooth_errors(nx, ny):
         "u_hat": (u_hat, exact_u_hat),
         "v_hat": (v_hat, exact_v_hat),
         "divergence": (divergence(u, v, grid), exact_divergence),
-        "gradient_x": (gradient_x(phi, grid), exact_gradient_x),
-        "gradient_y": (gradient_y(phi, grid), exact_gradient_y),
+        "gradient_x": (gradient_x(phi, grid)[1:-1, :], exact_gradient_x),
+        "gradient_y": (gradient_y(phi, grid)[:, 1:-1], exact_gradient_y),
         "laplace_phi": (laplace_phi(phi, grid), exact_laplace_phi),
         "laplace_u": (laplace_u(u, grid), exact_laplace_u),
         "laplace_v": (laplace_v(v, grid), exact_laplace_v),
