@@ -1,3 +1,5 @@
+"""Plot the staggered grid and its ghost locations."""
+
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -23,6 +25,7 @@ def draw_points(ax, x, y, mask, marker, color, label, filled=False):
 
 
 def main():
+    """Generate the staggered-grid figure."""
     grid = Grid2D(nx=5, ny=5, lx=1.0, ly=1.0)
 
     # Padded fields
@@ -31,11 +34,11 @@ def main():
     v = np.zeros(grid.v_padded_shape)
 
     # Padded coordinate arrays
-    phi_X, phi_Y = np.meshgrid(
+    phi_x, phi_y = np.meshgrid(
         grid.x_dual_with_ghosts, grid.y_dual_with_ghosts
     )
-    u_X, u_Y = np.meshgrid(grid.x_primary, grid.y_dual_with_ghosts)
-    v_X, v_Y = np.meshgrid(grid.x_dual_with_ghosts, grid.y_primary)
+    u_x, u_y = np.meshgrid(grid.x_primary, grid.y_dual_with_ghosts)
+    v_x, v_y = np.meshgrid(grid.x_dual_with_ghosts, grid.y_primary)
 
     # Scalar masks
     phi_is_physical = np.zeros(phi.shape, dtype=bool)
@@ -47,7 +50,7 @@ def main():
     u_is_physical[grid.u_physical] = True
     u_is_ghost = ~u_is_physical
     u_is_boundary = u_is_physical & (
-        np.isclose(u_X, 0.0) | np.isclose(u_X, grid.lx)
+        np.isclose(u_x, 0.0) | np.isclose(u_x, grid.lx)
     )
     u_is_interior = u_is_physical & ~u_is_boundary
 
@@ -56,7 +59,7 @@ def main():
     v_is_physical[grid.v_physical] = True
     v_is_ghost = ~v_is_physical
     v_is_boundary = v_is_physical & (
-        np.isclose(v_Y, 0.0) | np.isclose(v_Y, grid.ly)
+        np.isclose(v_y, 0.0) | np.isclose(v_y, grid.ly)
     )
     v_is_interior = v_is_physical & ~v_is_boundary
 
@@ -92,25 +95,25 @@ def main():
     )
 
     # Scalar markers
-    draw_points(ax, phi_X, phi_Y, phi_is_physical,
+    draw_points(ax, phi_x, phi_y, phi_is_physical,
                 "o", "tab:red", "phi interior")
-    draw_points(ax, phi_X, phi_Y, phi_is_ghost,
+    draw_points(ax, phi_x, phi_y, phi_is_ghost,
                 "o", "0.55", "phi ghost", filled=True)
 
     # Horizontal-velocity markers
-    draw_points(ax, u_X, u_Y, u_is_interior,
+    draw_points(ax, u_x, u_y, u_is_interior,
                 "s", "tab:green", "u interior")
-    draw_points(ax, u_X, u_Y, u_is_boundary,
+    draw_points(ax, u_x, u_y, u_is_boundary,
                 "s", "tab:green", "u boundary", filled=True)
-    draw_points(ax, u_X, u_Y, u_is_ghost,
+    draw_points(ax, u_x, u_y, u_is_ghost,
                 "s", "0.55", "u ghost", filled=True)
 
     # Vertical-velocity markers
-    draw_points(ax, v_X, v_Y, v_is_interior,
+    draw_points(ax, v_x, v_y, v_is_interior,
                 "D", "tab:blue", "v interior")
-    draw_points(ax, v_X, v_Y, v_is_boundary,
+    draw_points(ax, v_x, v_y, v_is_boundary,
                 "D", "tab:blue", "v boundary", filled=True)
-    draw_points(ax, v_X, v_Y, v_is_ghost,
+    draw_points(ax, v_x, v_y, v_is_ghost,
                 "D", "0.55", "v ghost", filled=True)
 
     # Plot limits and labels
