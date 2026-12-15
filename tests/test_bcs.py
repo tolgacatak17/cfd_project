@@ -57,16 +57,19 @@ def boundary_data(grid):
 
 def test_velocity_ghost_bcs(grid, a, b, data, seed):
     """Check Eq. (17.223) on all four velocity ghost boundaries."""
+    # Test fields
     u, v, _ = random_fields(grid, seed)
     u_original = u.copy()
     v_original = v.copy()
 
+    # Apply velocity ghost updates
     apply_velocity_ghost_bcs(
         u, v, grid, a=a, b=b,
         g_u_bottom=data["g_u_bottom"], g_u_top=data["g_u_top"],
         g_v_left=data["g_v_left"], g_v_right=data["g_v_right"],
     )
 
+    # Check ghost-boundary equations
     dx, dy = grid.dx, grid.dy
     check_residual(
         "Eq. (17.223), u bottom ghost",
@@ -88,24 +91,28 @@ def test_velocity_ghost_bcs(grid, a, b, data, seed):
         (a * dx + 2 * b) * v[:, -1] + (a * dx - 2 * b) * v[:, -2]
         - 2 * dx * data["g_v_right"],
     )
+    # Check unchanged physical values
     check_unchanged("u physical values unchanged by ghost update", u[1:-1, :], u_original[1:-1, :])
     check_unchanged("v physical values unchanged by ghost update", v[:, 1:-1], v_original[:, 1:-1])
 
 
 def test_predictor_ghost_bcs(grid, a, b, data, dt, seed):
     """Check Eq. (17.225) on all four predictor ghost boundaries."""
+    # Test fields and pressure-correction gradients
     u_star, v_star, phi_n = random_fields(grid, seed)
     u_original = u_star.copy()
     v_original = v_star.copy()
     grad_phi_x = gradient_x(phi_n, grid)
     grad_phi_y = gradient_y(phi_n, grid)
 
+    # Apply predictor ghost updates
     apply_predictor_ghost_bcs(
         u_star, v_star, phi_n, dt, grid, a=a, b=b,
         g_u_bottom=data["g_u_bottom"], g_u_top=data["g_u_top"],
         g_v_left=data["g_v_left"], g_v_right=data["g_v_right"],
     )
 
+    # Check predictor ghost equations
     dx, dy = grid.dx, grid.dy
     check_residual(
         "Eq. (17.225), u bottom predictor ghost",
@@ -135,6 +142,7 @@ def test_predictor_ghost_bcs(grid, a, b, data, dt, seed):
         - dt * ((a * dx + 2 * b) * grad_phi_y[:, -1]
                 + (a * dx - 2 * b) * grad_phi_y[:, -2]),
     )
+    # Check unchanged physical values
     check_unchanged("u predictor physical values unchanged by ghost update",
                     u_star[1:-1, :], u_original[1:-1, :])
     check_unchanged("v predictor physical values unchanged by ghost update",
@@ -143,16 +151,19 @@ def test_predictor_ghost_bcs(grid, a, b, data, dt, seed):
 
 def test_velocity_wall_bcs(grid, a, b, data, seed):
     """Check Eq. (17.229) on all four velocity wall boundaries."""
+    # Test fields
     u, v, _ = random_fields(grid, seed)
     u_original = u.copy()
     v_original = v.copy()
 
+    # Apply velocity wall updates
     apply_velocity_wall_bcs(
         u, v, grid, a=a, b=b,
         g_u_left=data["g_u_left"], g_u_right=data["g_u_right"],
         g_v_bottom=data["g_v_bottom"], g_v_top=data["g_v_top"],
     )
 
+    # Check wall equations
     dx, dy = grid.dx, grid.dy
     check_residual(
         "Eq. (17.229), u left wall",
@@ -174,6 +185,7 @@ def test_velocity_wall_bcs(grid, a, b, data, seed):
         (2 * dy * a + 3 * b) * v[-1, 1:-1] - 4 * b * v[-2, 1:-1]
         + b * v[-3, 1:-1] - 2 * dy * data["g_v_top"],
     )
+    # Check unchanged non-wall values
     check_unchanged("u non-wall values unchanged by wall update",
                     u[1:-1, 1:-1], u_original[1:-1, 1:-1])
     check_unchanged("v non-wall values unchanged by wall update",
@@ -182,18 +194,21 @@ def test_velocity_wall_bcs(grid, a, b, data, seed):
 
 def test_predictor_wall_bcs(grid, a, b, data, dt, seed):
     """Check Eq. (17.231) on all four predictor wall boundaries."""
+    # Test fields and pressure-correction gradients
     u_star, v_star, phi_n = random_fields(grid, seed)
     u_original = u_star.copy()
     v_original = v_star.copy()
     grad_phi_x = gradient_x(phi_n, grid)
     grad_phi_y = gradient_y(phi_n, grid)
 
+    # Apply predictor wall updates
     apply_predictor_wall_bcs(
         u_star, v_star, phi_n, dt, grid, a=a, b=b,
         g_u_left=data["g_u_left"], g_u_right=data["g_u_right"],
         g_v_bottom=data["g_v_bottom"], g_v_top=data["g_v_top"],
     )
 
+    # Check predictor wall equations
     dx, dy = grid.dx, grid.dy
     check_residual(
         "Eq. (17.231), u left predictor wall",
@@ -227,6 +242,7 @@ def test_predictor_wall_bcs(grid, a, b, data, dt, seed):
                 - 4 * b * grad_phi_y[-2, 1:-1]
                 + b * grad_phi_y[-3, 1:-1]),
     )
+    # Check unchanged non-wall values
     check_unchanged("u predictor non-wall values unchanged by wall update",
                     u_star[1:-1, 1:-1], u_original[1:-1, 1:-1])
     check_unchanged("v predictor non-wall values unchanged by wall update",
@@ -235,15 +251,18 @@ def test_predictor_wall_bcs(grid, a, b, data, dt, seed):
 
 def test_phi_ghost_bcs(grid, a, b, data, dt, seed):
     """Check Eq. (17.238) on all four pressure-correction ghost boundaries."""
+    # Test fields
     u_star, v_star, phi_np1 = random_fields(grid, seed)
     phi_original = phi_np1.copy()
 
+    # Apply pressure-correction ghost updates
     apply_phi_ghost_bcs(
         phi_np1, u_star, v_star, dt, grid, a=a, b=b,
         g_u_left=data["g_u_left"], g_u_right=data["g_u_right"],
         g_v_bottom=data["g_v_bottom"], g_v_top=data["g_v_top"],
     )
 
+    # Check pressure-correction ghost equations
     dx, dy = grid.dx, grid.dy
     bottom_rhs = (-2 * dy**2 / dt * data["g_v_bottom"]
                   + dy / dt * ((2 * dy * a + 3 * b) * v_star[0, 1:-1]
@@ -285,6 +304,7 @@ def test_phi_ghost_bcs(grid, a, b, data, dt, seed):
         + (2 * dx * a + 7 * b) * phi_np1[1:-1, -2]
         - 5 * b * phi_np1[1:-1, -3] + b * phi_np1[1:-1, -4] - right_rhs,
     )
+    # Check unchanged physical values and corners
     check_unchanged("phi physical values unchanged by ghost update",
                     phi_np1[1:-1, 1:-1], phi_original[1:-1, 1:-1])
     check_unchanged("phi corner ghosts unchanged by edge update",
@@ -307,14 +327,18 @@ def run_case(grid, label, a, b, seed):
 def main():
     """Run Robin, Dirichlet, and Neumann boundary-equation checks."""
     failures.clear()
+
+    # Test grid
     grid = Grid2D(nx=6, ny=6, lx=1.0, ly=1.0)
     print(f"Boundary-condition test grid: nx={grid.nx}, ny={grid.ny}, "
           f"dx={grid.dx}, dy={grid.dy}")
 
+    # Robin, Dirichlet, and Neumann cases
     run_case(grid, "General Robin case", a=1.3, b=0.17, seed=10)
     run_case(grid, "Dirichlet limit", a=1.0, b=0.0, seed=20)
     run_case(grid, "Neumann limit", a=0.0, b=1.0, seed=30)
 
+    # Summary
     if failures:
         print(f"\n{len(failures)} boundary-condition check(s) failed:")
         for name in failures:
