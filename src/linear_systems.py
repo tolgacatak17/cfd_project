@@ -8,12 +8,15 @@ from src.operators import divergence
 def assemble_predictor_u(u_n, N_u_n, N_u_previous, L_u_n, grad_phi_x_n,
                          grid, dt, Re, g_u_bottom, g_u_top,
                          g_u_left, g_u_right, a=1, b=0):
+    """Assemble the sparse u-predictor system."""
+    # Grid dimensions and flattened unknown count
     ny, nx = grid.ny, grid.nx
     dx, dy = grid.dx, grid.dy
 
     nrows, ncols = grid.u_padded_shape
     n_unknowns = nrows * ncols
 
+    # Sparse matrix triplets and right-hand side
     matrix_rows = []
     matrix_columns = []
     matrix_values = []
@@ -22,6 +25,7 @@ def assemble_predictor_u(u_n, N_u_n, N_u_previous, L_u_n, grad_phi_x_n,
     alpha_x = dt / (2 * Re * dx**2)
     alpha_y = dt / (2 * Re * dy**2)
 
+    # Interior momentum rows, Eq. (17.213)
     j_padded = np.arange(1, ny + 1)[:, None]
     i_padded = np.arange(1, nx)[None, :]
     j_local = j_padded - 1
@@ -36,6 +40,7 @@ def assemble_predictor_u(u_n, N_u_n, N_u_previous, L_u_n, grad_phi_x_n,
                    + (dt / 2) * (3 * N_u_n[j_local, i_local] - N_u_previous[j_local, i_local])
                    + (dt / (2 * Re)) * L_u_n[j_local, i_local]).ravel()
 
+    # Bottom and top predictor ghost rows, Eq. (17.225)
     i_padded = np.arange(nx + 1)
     bottom_rows = i_padded
     top_rows = (ny + 1) * ncols + i_padded
@@ -54,6 +59,7 @@ def assemble_predictor_u(u_n, N_u_n, N_u_previous, L_u_n, grad_phi_x_n,
                        + dt * ((a * dy + 2 * b) * grad_phi_x_n[ny + 1, :]
                                + (a * dy - 2 * b) * grad_phi_x_n[ny, :]))
 
+    # Left and right predictor wall rows, Eq. (17.231)
     j_padded = np.arange(1, ny + 1)
     left_rows = j_padded * ncols
     right_rows = j_padded * ncols + nx
@@ -72,14 +78,17 @@ def assemble_predictor_u(u_n, N_u_n, N_u_previous, L_u_n, grad_phi_x_n,
                          + dt * ((2 * dx * a + 3 * b) * grad_phi_x_n[j_padded, nx]
                                  - 4 * b * grad_phi_x_n[j_padded, nx - 1] + b * grad_phi_x_n[j_padded, nx - 2]))
 
+    # Convert assembled triplets to CSR format
     A = coo_matrix((np.concatenate(matrix_values),
                     (np.concatenate(matrix_rows), np.concatenate(matrix_columns))),
                    shape=(n_unknowns, n_unknowns)).tocsr()
+    A.eliminate_zeros()
 
     return A, rhs_u
 
 
 def solve_predictor_u(A_u, rhs_u, grid):
+    """Solve the u-predictor system and restore the padded field shape."""
     u_star_flat = spsolve(A_u, rhs_u)
     return u_star_flat.reshape(grid.u_padded_shape)
 
@@ -87,12 +96,15 @@ def solve_predictor_u(A_u, rhs_u, grid):
 def assemble_predictor_v(v_n, N_v_n, N_v_previous, L_v_n, grad_phi_y_n,
                          grid, dt, Re, g_v_left, g_v_right,
                          g_v_bottom, g_v_top, a=1, b=0):
+    """Assemble the sparse v-predictor system."""
+    # Grid dimensions and flattened unknown count
     ny, nx = grid.ny, grid.nx
     dx, dy = grid.dx, grid.dy
 
     nrows, ncols = grid.v_padded_shape
     n_unknowns = nrows * ncols
 
+    # Sparse matrix triplets and right-hand side
     matrix_rows = []
     matrix_columns = []
     matrix_values = []
@@ -101,6 +113,7 @@ def assemble_predictor_v(v_n, N_v_n, N_v_previous, L_v_n, grad_phi_y_n,
     alpha_x = dt / (2 * Re * dx**2)
     alpha_y = dt / (2 * Re * dy**2)
 
+    # Interior momentum rows, Eq. (17.214)
     j_padded = np.arange(1, ny)[:, None]
     i_padded = np.arange(1, nx + 1)[None, :]
     j_local = j_padded - 1
@@ -115,6 +128,7 @@ def assemble_predictor_v(v_n, N_v_n, N_v_previous, L_v_n, grad_phi_y_n,
                    + (dt / 2) * (3 * N_v_n[j_local, i_local] - N_v_previous[j_local, i_local])
                    + (dt / (2 * Re)) * L_v_n[j_local, i_local]).ravel()
 
+    # Left and right predictor ghost rows, Eq. (17.225)
     j_padded = np.arange(ny + 1)
     left_rows = j_padded * ncols
     right_rows = j_padded * ncols + nx + 1
@@ -133,6 +147,7 @@ def assemble_predictor_v(v_n, N_v_n, N_v_previous, L_v_n, grad_phi_y_n,
                          + dt * ((a * dx + 2 * b) * grad_phi_y_n[j_padded, nx + 1]
                                  + (a * dx - 2 * b) * grad_phi_y_n[j_padded, nx]))
 
+    # Bottom and top predictor wall rows, Eq. (17.231)
     i_padded = np.arange(1, nx + 1)
     bottom_rows = i_padded
     top_rows = ny * ncols + i_padded
@@ -153,14 +168,17 @@ def assemble_predictor_v(v_n, N_v_n, N_v_previous, L_v_n, grad_phi_y_n,
                        + dt * (wall_coefficient * grad_phi_y_n[ny, i_padded]
                                - 4 * b * grad_phi_y_n[ny - 1, i_padded] + b * grad_phi_y_n[ny - 2, i_padded]))
 
+    # Convert assembled triplets to CSR format
     A = coo_matrix((np.concatenate(matrix_values),
                     (np.concatenate(matrix_rows), np.concatenate(matrix_columns))),
                    shape=(n_unknowns, n_unknowns)).tocsr()
+    A.eliminate_zeros()
 
     return A, rhs_v
 
 
 def solve_predictor_v(A_v, rhs_v, grid):
+    """Solve the v-predictor system and restore the padded field shape."""
     v_star_flat = spsolve(A_v, rhs_v)
     return v_star_flat.reshape(grid.v_padded_shape)
 
@@ -168,12 +186,15 @@ def solve_predictor_v(A_v, rhs_v, grid):
 def assemble_pressure_correction(u_star, v_star, grid, dt,
                                  g_u_left, g_u_right, g_v_bottom, g_v_top,
                                  a=1, b=0):
+    """Assemble the sparse pressure-correction system."""
+    # Grid dimensions and flattened unknown count
     ny, nx = grid.ny, grid.nx
     dx, dy = grid.dx, grid.dy
 
     nrows, ncols = grid.phi_padded_shape
     n_unknowns = nrows * ncols
 
+    # Sparse matrix triplets and right-hand side
     matrix_rows = []
     matrix_columns = []
     matrix_values = []
@@ -181,6 +202,7 @@ def assemble_pressure_correction(u_star, v_star, grid, dt,
 
     divergence_star = divergence(u_star, v_star, grid)
 
+    # Interior Poisson rows, Eq. (17.219), excluding the reference point
     j_padded, i_padded = np.meshgrid(np.arange(1, ny + 1), np.arange(1, nx + 1), indexing="ij")
     keep = ~((j_padded == 1) & (i_padded == 1))
     j_padded = j_padded[keep]
@@ -196,6 +218,7 @@ def assemble_pressure_correction(u_star, v_star, grid, dt,
 
     rhs_phi[rows] = divergence_star[j_local, i_local]
 
+    # Bottom and top pressure-correction ghost rows, Eq. (17.238)
     i_padded = np.arange(1, nx + 1)
     bottom_rows = i_padded
     top_rows = (ny + 1) * ncols + i_padded
@@ -217,6 +240,7 @@ def assemble_pressure_correction(u_star, v_star, grid, dt,
                          + dy / dt * ((2 * dy * a + 3 * b) * v_star[ny, i_padded]
                                       - 4 * b * v_star[ny - 1, i_padded] + b * v_star[ny - 2, i_padded]))
 
+    # Left and right pressure-correction ghost rows, Eq. (17.238)
     j_padded = np.arange(1, ny + 1)
     left_rows = j_padded * ncols
     right_rows = j_padded * ncols + nx + 1
@@ -238,6 +262,7 @@ def assemble_pressure_correction(u_star, v_star, grid, dt,
                            + dx / dt * ((2 * dx * a + 3 * b) * u_star[j_padded, nx]
                                         - 4 * b * u_star[j_padded, nx - 1] + b * u_star[j_padded, nx - 2]))
 
+    # Identity rows for unused corners and pressure reference
     corner_rows = np.array((0, nx + 1, (ny + 1) * ncols, (ny + 1) * ncols + nx + 1))
     reference_row = ncols + 1
     identity_rows = np.append(corner_rows, reference_row)
@@ -246,13 +271,16 @@ def assemble_pressure_correction(u_star, v_star, grid, dt,
     matrix_columns.append(identity_rows)
     matrix_values.append(np.ones(identity_rows.size))
 
+    # Convert assembled triplets to CSR format
     A = coo_matrix((np.concatenate(matrix_values),
                     (np.concatenate(matrix_rows), np.concatenate(matrix_columns))),
                    shape=(n_unknowns, n_unknowns)).tocsr()
+    A.eliminate_zeros()
 
     return A, rhs_phi
 
 
 def solve_pressure_correction(A_phi, rhs_phi, grid):
+    """Solve the pressure-correction system and restore the padded field shape."""
     phi_np1_flat = spsolve(A_phi, rhs_phi)
     return phi_np1_flat.reshape(grid.phi_padded_shape)
