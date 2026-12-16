@@ -13,6 +13,7 @@ from src.operators import (
     laplace_phi,
     laplace_u,
     laplace_v,
+    pressure_from_phi,
 )
 
 
@@ -158,6 +159,23 @@ def test_quadratic_fields(grid):
           expected_convective_v)
 
 
+def test_pressure(grid):
+    """Check Eq. (17.196) with a cubic field, whose discrete Laplacian is exact."""
+    print("\nPressure recovered from phi")
+    dt, Re = 0.1, 2.0
+    _, _, phi = build_padded_fields(
+        grid,
+        lambda x, y: 0 * x,
+        lambda x, y: 0 * x,
+        lambda x, y: x**3 + y**3,
+    )
+    x_phi, y_phi = np.meshgrid(grid.x_dual, grid.y_dual)
+    expected = x_phi**3 + y_phi**3 - dt / (2 * Re) * 6 * (x_phi + y_phi)
+
+    check("zero-mean pressure of cubic phi", pressure_from_phi(phi, grid, dt, Re),
+          expected - expected.mean())
+
+
 def smooth_errors(nx, ny):
     """Return RMS errors for smooth manufactured fields at the requested resolution."""
     # Smooth manufactured fields
@@ -256,6 +274,7 @@ def main():
     test_shapes(grid)
     test_linear_fields(grid)
     test_quadratic_fields(grid)
+    test_pressure(grid)
     test_second_order_convergence()
 
     print()

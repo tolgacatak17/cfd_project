@@ -48,6 +48,13 @@ def laplace_phi(phi, grid):
     return d2_phi_xx / dx**2 + d2_phi_yy / dy**2
 
 
+def pressure_from_phi(phi, grid, dt, Re):
+    """Return zero-mean pressure at physical cell centers, Eq. (17.196)."""
+    pressure = phi[grid.phi_physical] - dt / (2 * Re) * laplace_phi(phi, grid)
+
+    return pressure - pressure.mean()
+
+
 def laplace_u(u, grid):
     """Return the Laplacian at interior u momentum points, shape (ny, nx - 1)."""
     dx = grid.dx
