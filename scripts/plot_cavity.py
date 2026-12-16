@@ -261,6 +261,20 @@ def print_comparison(Re, cases):
                                              case["x_primary"][i], case["y_primary"][j])))
     for name, values in rows:
         print(f"{name:14s}" + "{:12.6f}{:13.5f}{:9.4f}{:9.4f}".format(*values))
+
+    # Corner vortex strengths are the largest stream function in the bottom-left and bottom-right quarters
+    print(f"{'Corner vortices':16s}{'left psi':>10s}{'right psi':>12s}")
+    for case in cases:
+        stream, half = stream_function_and_vorticity(case)[0], int(case["N"]) // 2
+        print(f"{'N=' + str(int(case['N'])):14s}{stream[:half, :half].max():12.2e}{stream[:half, half + 1:].max():12.2e}")
+
+    # Observed order from RMS differences between successive grids at common points
+    points = np.linspace(0.05, 0.95, 181)
+    for component in ("u", "v"):
+        profiles = [CubicSpline(*centerline(case, component))(points) for case in cases]
+        differences = [np.sqrt(np.mean((coarse - fine)**2)) for coarse, fine in zip(profiles[:-1], profiles[1:])]
+        orders = [np.log2(first / second) for first, second in zip(differences[:-1], differences[1:])]
+        print(f"{component} centerline orders: " + ", ".join(f"{order:.2f}" for order in orders))
     print()
 
 
