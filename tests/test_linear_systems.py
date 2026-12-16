@@ -3,7 +3,7 @@
 import numpy as np
 
 from src.grid import Grid2D
-from src.operators import divergence
+from src.operators import divergence, gradient_x, gradient_y
 from src.linear_systems import (
     assemble_predictor_u,
     assemble_predictor_v,
@@ -242,8 +242,8 @@ def reference_pressure_correction(grid, data, dt, a, b):
                        + dy / dt * ((2 * dy * a + 3 * b) * data["v_star"][0, i_padded]
                                     - 4 * b * data["v_star"][1, i_padded]
                                     + b * data["v_star"][2, i_padded]))
-        rhs[top] = (-2 * dy**2 / dt * data["g_v_top"][i_local]
-                    + dy / dt * ((2 * dy * a + 3 * b) * data["v_star"][ny, i_padded]
+        rhs[top] = (2 * dy**2 / dt * data["g_v_top"][i_local]
+                    - dy / dt * ((2 * dy * a + 3 * b) * data["v_star"][ny, i_padded]
                                  - 4 * b * data["v_star"][ny - 1, i_padded]
                                  + b * data["v_star"][ny - 2, i_padded]))
 
@@ -264,8 +264,8 @@ def reference_pressure_correction(grid, data, dt, a, b):
                      + dx / dt * ((2 * dx * a + 3 * b) * data["u_star"][j_padded, 0]
                                   - 4 * b * data["u_star"][j_padded, 1]
                                   + b * data["u_star"][j_padded, 2]))
-        rhs[right] = (-2 * dx**2 / dt * data["g_u_right"][j_local]
-                      + dx / dt * ((2 * dx * a + 3 * b) * data["u_star"][j_padded, nx]
+        rhs[right] = (2 * dx**2 / dt * data["g_u_right"][j_local]
+                      - dx / dt * ((2 * dx * a + 3 * b) * data["u_star"][j_padded, nx]
                                    - 4 * b * data["u_star"][j_padded, nx - 1]
                                    + b * data["u_star"][j_padded, nx - 2]))
 
@@ -345,6 +345,34 @@ def test_solvers(grid, systems):
                 A_phi @ phi_np1.ravel(), rhs_phi, tolerance=1.0e-9)
 
 
+def test_projected_walls(grid, data, dt):
+    """Check what the projection is for: the prescribed wall velocity and continuity."""
+    print("\nProjected velocity at the walls")
+    dx, dy = grid.dx, grid.dy
+    u_star, v_star = data["u_star"], data["v_star"]
+    through_flow = (data["g_u_left"], data["g_u_left"], data["g_v_bottom"], data["g_v_bottom"])
+    robin = (data["g_u_left"], data["g_u_right"], data["g_v_bottom"], data["g_v_top"])
+
+    for label, a, b, walls in (("no-slip", 1.0, 0.0, (0.0, 0.0, 0.0, 0.0)),
+                               ("balanced through-flow", 1.0, 0.0, through_flow),
+                               ("Robin", 1.3, 0.17, robin)):
+        A_phi, rhs_phi = assemble_pressure_correction(u_star, v_star, grid, dt, *walls, a=a, b=b)
+        phi = solve_pressure_correction(A_phi, rhs_phi, grid)
+        u = u_star - dt * gradient_x(phi, grid)
+        v = v_star - dt * gradient_y(phi, grid)
+
+        # One-sided outward derivative, written from the wall inward on all four sides
+        sides = (("left u", u[1:-1, :3].T, dx), ("right u", u[1:-1, :-4:-1].T, dx),
+                 ("bottom v", v[:3, 1:-1], dy), ("top v", v[:-4:-1, 1:-1], dy))
+        for (name, (w0, w1, w2), h), g in zip(sides, walls):
+            check_close(f"{label}, {name} wall condition",
+                        a * w0 + b * (3 * w0 - 4 * w1 + w2) / (2 * h),
+                        np.broadcast_to(g, w0.shape), tolerance=1.0e-9)
+        if b == 0:
+            check_close(f"{label}, divergence", divergence(u, v, grid),
+                        np.zeros(grid.phi_shape), tolerance=1.0e-9)
+
+
 def main():
     """Run sparse assembly comparisons and linear-solve checks."""
     failures.clear()
@@ -361,6 +389,7 @@ def main():
     test_assembly(grid, data, dt, Re, a=1.0, b=0.0, label="Dirichlet limit")
     test_assembly(grid, data, dt, Re, a=0.0, b=1.0, label="Neumann limit")
     test_solvers(grid, systems)
+    test_projected_walls(grid, data, dt)
 
     # Summary
     print()

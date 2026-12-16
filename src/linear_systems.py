@@ -1,6 +1,6 @@
 import numpy as np
 from scipy.sparse import coo_matrix
-from scipy.sparse.linalg import spsolve
+from scipy.sparse.linalg import splu, spsolve
 
 from src.operators import divergence
 
@@ -87,9 +87,9 @@ def assemble_predictor_u(u_n, N_u_n, N_u_previous, L_u_n, grad_phi_x_n,
     return A, rhs_u
 
 
-def solve_predictor_u(A_u, rhs_u, grid):
+def solve_predictor_u(A_u, rhs_u, grid, lu=None):
     """Solve the u-predictor system and restore the padded field shape."""
-    u_star_flat = spsolve(A_u, rhs_u)
+    u_star_flat = spsolve(A_u, rhs_u) if lu is None else lu.solve(rhs_u, trans="T")
     return u_star_flat.reshape(grid.u_padded_shape)
 
 
@@ -177,9 +177,9 @@ def assemble_predictor_v(v_n, N_v_n, N_v_previous, L_v_n, grad_phi_y_n,
     return A, rhs_v
 
 
-def solve_predictor_v(A_v, rhs_v, grid):
+def solve_predictor_v(A_v, rhs_v, grid, lu=None):
     """Solve the v-predictor system and restore the padded field shape."""
-    v_star_flat = spsolve(A_v, rhs_v)
+    v_star_flat = spsolve(A_v, rhs_v) if lu is None else lu.solve(rhs_v, trans="T")
     return v_star_flat.reshape(grid.v_padded_shape)
 
 
@@ -236,8 +236,8 @@ def assemble_pressure_correction(u_star, v_star, grid, dt,
     rhs_phi[bottom_rows] = (-2 * dy**2 / dt * g_v_bottom
                             + dy / dt * ((2 * dy * a + 3 * b) * v_star[0, i_padded]
                                          - 4 * b * v_star[1, i_padded] + b * v_star[2, i_padded]))
-    rhs_phi[top_rows] = (-2 * dy**2 / dt * g_v_top
-                         + dy / dt * ((2 * dy * a + 3 * b) * v_star[ny, i_padded]
+    rhs_phi[top_rows] = (2 * dy**2 / dt * g_v_top
+                         - dy / dt * ((2 * dy * a + 3 * b) * v_star[ny, i_padded]
                                       - 4 * b * v_star[ny - 1, i_padded] + b * v_star[ny - 2, i_padded]))
 
     # Left and right pressure-correction ghost rows, Eq. (17.238)
@@ -258,8 +258,8 @@ def assemble_pressure_correction(u_star, v_star, grid, dt,
     rhs_phi[left_rows] = (-2 * dx**2 / dt * g_u_left
                           + dx / dt * ((2 * dx * a + 3 * b) * u_star[j_padded, 0]
                                        - 4 * b * u_star[j_padded, 1] + b * u_star[j_padded, 2]))
-    rhs_phi[right_rows] = (-2 * dx**2 / dt * g_u_right
-                           + dx / dt * ((2 * dx * a + 3 * b) * u_star[j_padded, nx]
+    rhs_phi[right_rows] = (2 * dx**2 / dt * g_u_right
+                           - dx / dt * ((2 * dx * a + 3 * b) * u_star[j_padded, nx]
                                         - 4 * b * u_star[j_padded, nx - 1] + b * u_star[j_padded, nx - 2]))
 
     # Identity rows for unused corners and pressure reference
@@ -280,7 +280,23 @@ def assemble_pressure_correction(u_star, v_star, grid, dt,
     return A, rhs_phi
 
 
-def solve_pressure_correction(A_phi, rhs_phi, grid):
+def solve_pressure_correction(A_phi, rhs_phi, grid, lu=None):
     """Solve the pressure-correction system and restore the padded field shape."""
-    phi_np1_flat = spsolve(A_phi, rhs_phi)
+    phi_np1_flat = spsolve(A_phi, rhs_phi) if lu is None else lu.solve(rhs_phi, trans="T")
     return phi_np1_flat.reshape(grid.phi_padded_shape)
+
+
+def factor_systems(grid, dt, Re):
+    """Factor the three constant matrices once for a fixed grid, dt, and Re."""
+    u = np.zeros(grid.u_padded_shape)
+    v = np.zeros(grid.v_padded_shape)
+    N_u = np.zeros((grid.ny, grid.nx - 1))
+    N_v = np.zeros((grid.ny - 1, grid.nx))
+
+    # The fields only affect the right-hand sides, which are discarded here
+    A_u, _ = assemble_predictor_u(u, N_u, N_u, N_u, u, grid, dt, Re, 0, 0, 0, 0)
+    A_v, _ = assemble_predictor_v(v, N_v, N_v, N_v, v, grid, dt, Re, 0, 0, 0, 0)
+    A_phi, _ = assemble_pressure_correction(u, v, grid, dt, 0, 0, 0, 0)
+
+    # Transposed factors, as in spsolve, keep the rounding error in continuity small
+    return splu(A_u.T.tocsc()), splu(A_v.T.tocsc()), splu(A_phi.T.tocsc())

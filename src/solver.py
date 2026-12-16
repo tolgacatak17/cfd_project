@@ -101,8 +101,11 @@ def startup_heun(u_0, v_0, phi_0, grid, dt, Re):
     return u_1, v_1, phi_1, N_u_1, N_v_1, N_u_0, N_v_0
 
 
-def advance_ab2(u_n, v_n, phi_n, N_u_n, N_v_n, N_u_previous, N_v_previous, grid, dt, Re):
+def advance_ab2(u_n, v_n, phi_n, N_u_n, N_v_n, N_u_previous, N_v_previous, grid, dt, Re, factors=None):
     """Advance one step with AB2 convection and CN diffusion."""
+
+    # Optional stored matrix factors
+    lu_u, lu_v, lu_phi = (None, None, None) if factors is None else factors
 
     # Current diffusion and pressure gradients
     L_u_n = laplace_u(u_n, grid)
@@ -118,14 +121,14 @@ def advance_ab2(u_n, v_n, phi_n, N_u_n, N_v_n, N_u_previous, N_v_previous, grid,
     A_v, rhs_v = assemble_predictor_v(v_n, N_v_n, N_v_previous, L_v_n, grad_phi_y_n, grid, dt, Re,\
                                       g_v_left=0, g_v_right=0, g_v_bottom=0, g_v_top=0)
 
-    u_star = solve_predictor_u(A_u, rhs_u, grid)
-    v_star = solve_predictor_v(A_v, rhs_v, grid)
+    u_star = solve_predictor_u(A_u, rhs_u, grid, lu_u)
+    v_star = solve_predictor_v(A_v, rhs_v, grid, lu_v)
 
     # Pressure correction and velocity projection
     A_phi, rhs_phi = assemble_pressure_correction(u_star, v_star, grid, dt,\
                                                   g_u_left=0, g_u_right=0, g_v_bottom=0, g_v_top=0)
 
-    phi_np1 = solve_pressure_correction(A_phi, rhs_phi, grid)
+    phi_np1 = solve_pressure_correction(A_phi, rhs_phi, grid, lu_phi)
 
     u_np1 = u_star - dt * gradient_x(phi_np1, grid)
     v_np1 = v_star - dt * gradient_y(phi_np1, grid)
