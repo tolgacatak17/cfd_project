@@ -73,7 +73,7 @@ def plot_matrix(ax, matrix, label, color):
 def main():
     """Generate the sparse-system structure figure as a PDF."""
     # Unit-square plotting grid
-    grid = Grid2D(nx=12, ny=12, lx=1.0, ly=1.0)
+    grid = Grid2D(nx=16, ny=16, lx=1.0, ly=1.0)
     matrices = assemble_plot_matrices(grid)
 
     # Three-panel sparsity figure
@@ -81,7 +81,7 @@ def main():
     for ax, (label, matrix, color) in zip(axes, matrices):
         plot_matrix(ax, matrix, label, color)
 
-    fig.suptitle("Sparse matrix structure", fontsize=11, fontweight="normal")
+    fig.suptitle(f"Sparse matrix structure\n$N={grid.nx}$", fontsize=11, fontweight="normal", linespacing=1.4)
 
     # PDF output
     output_dir = Path(__file__).resolve().parents[1] / "plots"
