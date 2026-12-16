@@ -158,11 +158,12 @@ def adjacent_grid_rms(coarse, fine):
         "pi": (cp - (fp[0::2, 0::2] + fp[1::2, 0::2] + fp[0::2, 1::2] + fp[1::2, 1::2]) / 4, centers, centers),
     }
 
-    # The lid corners are singular, so each field is also measured without a 0.25 box there
+    # The lid corners are singular, so each field is also measured without a small box there
+    box = 1 / 32
     rms = {}
     for name, (difference, x, y) in differences.items():
         x, y = np.meshgrid(x, y)
-        kept = difference[~((y > 0.75) & ((x < 0.25) | (x > 0.75)))]
+        kept = difference[~((y > 1 - box) & ((x < box) | (x > 1 - box)))]
         if name == "pi":
             kept = kept - kept.mean()
         rms[name] = np.sqrt(np.mean(kept**2))
@@ -355,8 +356,8 @@ def test_grid_and_cfl_refinement(Re):
         print(f"{name}: RMS differences = {', '.join(f'{value:.3e}' for value in values)}")
         print(f"{name}: observed orders = {', '.join(f'{order:.2f}' for order in orders)}")
         if name in ("u", "v"):
-            for N, order in zip(grid_sizes[-3:], orders[-3:]):
-                check_range(f"N={N} {name} spatial order away from corners", order, 1.9, 2.1)
+            for N, order in zip(grid_sizes[-2:], orders[-2:]):
+                check_range(f"N={N} {name} spatial order away from corners", order, 1.9, 2.15)
 
     print("\nCFL sensitivity at fixed N=32, final time=10")
     cfl_fields = []

@@ -19,10 +19,12 @@ treats it with an implicit Euler step, Eq. (17.193).
 The lid corners are singular: the moving lid meets stationary side walls.
 Over the whole cavity this limits the velocity to first order and stops the
 pressure difference from decreasing at all. The grid plot
-therefore leaves a 0.25 x 0.25 box at each top corner out of all three
-differences. Outside those boxes u and v are second order (2.00 and 2.01 on
-the finest pair). The order of pi falls toward one because dt is
-proportional to dx and pi is first order in time.
+therefore leaves a 1/32 x 1/32 box at each top corner (0.2% of the area in
+total) out of all three differences. Outside those boxes u and v are second
+order (2.04 and 2.05 on the finest pair). For u and v the boxes contain no
+interior points below the plotted N = 128, so the coarser points include the
+corners. The order of pi is 1.61 on the finest pair; it should fall toward
+one because dt is proportional to dx and pi is first order in time.
 
 There are eight comparison cases per study. The grid plot labels the
 finer mesh in each pair: 8 through 1024. Since the domain length is one,
