@@ -8,6 +8,9 @@ from matplotlib.patches import Rectangle
 
 from src.grid import Grid2D
 
+# Same gap between titles and panels in every figure
+plt.rcParams["figure.constrained_layout.h_pad"] = 0.08
+
 
 def draw_points(ax, x, y, mask, marker, color, label, filled=False):
     """Draw one group of staggered-grid points."""
@@ -63,7 +66,7 @@ def main():
     )
     v_is_interior = v_is_physical & ~v_is_boundary
 
-    fig, ax = plt.subplots(figsize=(8, 7))
+    fig, ax = plt.subplots(figsize=(8, 7), layout="compressed")
 
     # Primary and dual grid lines
     for x in grid.x_primary:
@@ -71,15 +74,15 @@ def main():
     for y in grid.y_primary:
         ax.axhline(y, color="black", linewidth=0.7, zorder=0)
     for x in grid.x_dual:
-        ax.axvline(x, color="tab:red", linewidth=0.6, alpha=0.25, zorder=0)
+        ax.axvline(x, color="#B77979", linewidth=0.6, alpha=0.38, zorder=0)
     for y in grid.y_dual:
-        ax.axhline(y, color="tab:red", linewidth=0.6, alpha=0.25, zorder=0)
+        ax.axhline(y, color="#B77979", linewidth=0.6, alpha=0.38, zorder=0)
 
     # Ghost-coordinate guides
     for x in (grid.x_dual_with_ghosts[0], grid.x_dual_with_ghosts[-1]):
-        ax.axvline(x, color="0.6", linewidth=0.7, linestyle=":", zorder=0)
+        ax.axvline(x, color="#A3A3A3", linewidth=0.7, linestyle=":", zorder=0)
     for y in (grid.y_dual_with_ghosts[0], grid.y_dual_with_ghosts[-1]):
-        ax.axhline(y, color="0.6", linewidth=0.7, linestyle=":", zorder=0)
+        ax.axhline(y, color="#A3A3A3", linewidth=0.7, linestyle=":", zorder=0)
 
     # Domain outline
     ax.add_patch(
@@ -96,25 +99,25 @@ def main():
 
     # Scalar markers
     draw_points(ax, phi_x, phi_y, phi_is_physical,
-                "o", "tab:red", "phi interior")
+                "o", "#6E9D84", r"$\phi$ interior")
     draw_points(ax, phi_x, phi_y, phi_is_ghost,
-                "o", "0.55", "phi ghost", filled=True)
+                "o", "#A3A3A3", r"$\phi$ ghost", filled=True)
 
     # Horizontal-velocity markers
     draw_points(ax, u_x, u_y, u_is_interior,
-                "s", "tab:green", "u interior")
+                "s", "#587A96", r"$u$ interior")
     draw_points(ax, u_x, u_y, u_is_boundary,
-                "s", "tab:green", "u boundary", filled=True)
+                "s", "#587A96", r"$u$ boundary", filled=True)
     draw_points(ax, u_x, u_y, u_is_ghost,
-                "s", "0.55", "u ghost", filled=True)
+                "s", "#A3A3A3", r"$u$ ghost", filled=True)
 
     # Vertical-velocity markers
     draw_points(ax, v_x, v_y, v_is_interior,
-                "D", "tab:blue", "v interior")
+                "D", "#B66C5E", r"$v$ interior")
     draw_points(ax, v_x, v_y, v_is_boundary,
-                "D", "tab:blue", "v boundary", filled=True)
+                "D", "#B66C5E", r"$v$ boundary", filled=True)
     draw_points(ax, v_x, v_y, v_is_ghost,
-                "D", "0.55", "v ghost", filled=True)
+                "D", "#A3A3A3", r"$v$ ghost", filled=True)
 
     # Plot limits and labels
     ax.set_xlim(
@@ -126,17 +129,17 @@ def main():
         grid.y_dual_with_ghosts[-1] + 0.3 * grid.dy,
     )
     ax.set_aspect("equal")
-    ax.set_xlabel("x")
-    ax.set_ylabel("y")
-    ax.set_title("Staggered grid with ghost points")
-    ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), fontsize=8)
+    ax.set_xlabel("x", fontsize=9)
+    ax.set_ylabel("y", fontsize=9, labelpad=5)
+    ax.tick_params(labelsize=8, length=3)
+    ax.set_title("Staggered grid with ghost points", fontsize=11, pad=8)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), fontsize=9, frameon=False)
 
     # Figure output
-    fig.tight_layout()
     output_dir = Path(__file__).resolve().parents[1] / "plots"
     output_dir.mkdir(exist_ok=True)
     output_path = output_dir / "staggered_grid.pdf"
-    fig.savefig(output_path, bbox_inches="tight")
+    fig.savefig(output_path, bbox_inches="tight", pad_inches=0.05)
     print(f"Saved figure to {output_path}")
     if plt.get_backend().lower() != "agg":
         plt.show()

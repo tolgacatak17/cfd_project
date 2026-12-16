@@ -10,13 +10,16 @@ from src.grid import Grid2D
 
 
 COLORS = {
-    "u": "#6E9D84",
-    "v": "#6489A3",
-    "phi": "#8678A0",
+    "u": "#587A96",
+    "v": "#B66C5E",
+    "phi": "#6E9D84",
     "target": "#C28B57",
     "ghost": "#A3A3A3",
     "dual": "#B77979",
 }
+
+# Same gap between titles and panels in every figure
+plt.rcParams["figure.constrained_layout.h_pad"] = 0.08
 
 
 def draw_grid(ax, grid):
@@ -55,7 +58,7 @@ def draw_nodes(ax, x, y, marker, color, label, mask=None, filled=False, size=34)
 
 def format_panel(ax, grid, title):
     """Apply common panel formatting."""
-    ax.set_title(title, fontsize=9.5, fontweight="normal", pad=7, linespacing=1.35)
+    ax.set_title(title, fontsize=10, fontweight="normal", pad=8, linespacing=1.35)
     ax.set_xlim(grid.x_dual_with_ghosts[0] - 0.25 * grid.dx,
                 grid.x_dual_with_ghosts[-1] + 0.25 * grid.dx)
     ax.set_ylim(grid.y_dual_with_ghosts[0] - 0.25 * grid.dy,
@@ -65,7 +68,7 @@ def format_panel(ax, grid, title):
     ax.set_ylabel("y", fontsize=9, labelpad=5)
     ax.set_xticks(np.linspace(0.0, grid.lx, grid.nx + 1))
     ax.set_yticks(np.linspace(0.0, grid.ly, grid.ny + 1))
-    ax.tick_params(labelsize=7.5, length=2.5)
+    ax.tick_params(labelsize=8, length=3)
 
 
 def plot_ghost_locations(ax, grid):
@@ -85,7 +88,7 @@ def plot_ghost_locations(ax, grid):
 
     # Ghost-point markers
     draw_nodes(ax, phi_x, phi_y, "o", COLORS["ghost"], r"$\phi$ ghost", phi_ghost, True, 26)
-    draw_nodes(ax, u_x, u_y, "s", COLORS["target"], r"$u, u^*$ ghost", u_ghost, True, 30)
+    draw_nodes(ax, u_x, u_y, "s", COLORS["u"], r"$u, u^*$ ghost", u_ghost, True, 30)
     draw_nodes(ax, v_x, v_y, "D", COLORS["v"], r"$v, v^*$ ghost", v_ghost, True, 30)
 
 
@@ -127,7 +130,7 @@ def main():
     """Generate the boundary-condition location figure as a PDF."""
     # Grid and figure
     grid = Grid2D(nx=5, ny=5, lx=1.0, ly=1.0)
-    fig, axes = plt.subplots(1, 3, figsize=(12.0, 4.25))
+    fig, axes = plt.subplots(1, 3, figsize=(12.0, 4.9), layout="compressed")
 
     for ax in axes:
         draw_grid(ax, grid)
@@ -149,20 +152,18 @@ def main():
             if label not in labels:
                 handles.append(handle)
                 labels.append(label)
-    fig.legend(handles, labels, loc="lower center", ncol=len(labels),
-               frameon=False, fontsize=8.2, bbox_to_anchor=(0.5, 0.01),
-               handletextpad=0.5, columnspacing=1.3)
+    fig.legend(handles, labels, loc="outside lower center", ncol=len(labels),
+               frameon=False, fontsize=9, handletextpad=0.5, columnspacing=1.3)
 
     # Figure title and layout
     fig.suptitle("Boundary-condition locations on the staggered grid",
-                 fontsize=11, fontweight="normal", y=0.99)
-    fig.subplots_adjust(left=0.055, right=0.99, bottom=0.20, top=0.84, wspace=0.27)
+                 fontsize=11, fontweight="normal")
 
     # PDF output
     output_dir = Path(__file__).resolve().parents[1] / "plots"
     output_dir.mkdir(exist_ok=True)
     output_path = output_dir / "bcs_locations.pdf"
-    fig.savefig(output_path, bbox_inches="tight", facecolor="white")
+    fig.savefig(output_path, bbox_inches="tight", pad_inches=0.05)
     print(f"Saved figure to {output_path}")
     if plt.get_backend().lower() != "agg":
         plt.show()

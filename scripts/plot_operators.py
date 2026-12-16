@@ -46,6 +46,9 @@ OPERATOR_LINESTYLES = {
     "convective_v": "--",
 }
 
+# Same gap between titles and panels in every figure
+plt.rcParams["figure.constrained_layout.h_pad"] = 0.08
+
 
 def make_fields(grid):
     """Sample smooth manufactured fields on the staggered grid."""
@@ -118,12 +121,12 @@ def operator_results(grid):
          "v=\\cos(\\pi x)\\sin(\\pi y)$",
          grid.x_dual, grid.y_dual, divergence(u, v, grid), exact_divergence),
         ("gradient_x",
-         "x-gradient, $G_x(\\phi)$\n"
+         "$x$-gradient, $G_x(\\phi)$\n"
          "$\\phi(x,y)=\\sin(\\pi x)\\sin(\\pi y)$",
          grid.x_primary, grid.y_dual,
          gradient_x(phi, grid)[1:-1, :], exact_gradient_x),
         ("gradient_y",
-         "y-gradient, $G_y(\\phi)$\n"
+         "$y$-gradient, $G_y(\\phi)$\n"
          "$\\phi(x,y)=\\sin(\\pi x)\\sin(\\pi y)$",
          grid.x_dual, grid.y_primary,
          gradient_y(phi, grid)[:, 1:-1], exact_gradient_y),
@@ -133,23 +136,23 @@ def operator_results(grid):
          grid.x_dual, grid.y_dual,
          laplace_phi(phi, grid), exact_laplace_phi),
         ("laplace_u",
-         "u-velocity Laplacian, $L(u)=\\nabla^2u$\n"
+         "$u$-velocity Laplacian, $L(u)=\\nabla^2u$\n"
          "$u(x,y)=\\sin(\\pi x)\\cos(\\pi y)$",
          grid.x_primary[1:-1], grid.y_dual,
          laplace_u(u, grid), exact_laplace_u),
         ("laplace_v",
-         "v-velocity Laplacian, $L(v)=\\nabla^2v$\n"
+         "$v$-velocity Laplacian, $L(v)=\\nabla^2v$\n"
          "$v(x,y)=\\cos(\\pi x)\\sin(\\pi y)$",
          grid.x_dual, grid.y_primary[1:-1],
          laplace_v(v, grid), exact_laplace_v),
         ("convective_u",
-         "u-convection, $N_u=-\\mathbf{{u}}\\cdot\\nabla u$\n"
+         "$u$-convection, $N_u=-\\mathbf{{u}}\\cdot\\nabla u$\n"
          "$u=\\sin(\\pi x)\\cos(\\pi y),\\quad "
          "v=\\cos(\\pi x)\\sin(\\pi y)$",
          grid.x_primary[1:-1], grid.y_dual,
          convective_u(u, v, grid), exact_convective_u),
         ("convective_v",
-         "v-convection, $N_v=-\\mathbf{{u}}\\cdot\\nabla v$\n"
+         "$v$-convection, $N_v=-\\mathbf{{u}}\\cdot\\nabla v$\n"
          "$u=\\sin(\\pi x)\\cos(\\pi y),\\quad "
          "v=\\cos(\\pi x)\\sin(\\pi y)$",
          grid.x_dual, grid.y_primary[1:-1],
@@ -161,11 +164,11 @@ def format_colorbar(value, _position):
     """Format colorbar ticks with compact decimal or scientific notation."""
     if value == 0:
         return "0"
-    if abs(value) < 1.0e-3 or abs(value) >= 1.0e3:
+    if abs(value) < 1.0e-2 or abs(value) >= 1.0e3:
         exponent = int(np.floor(np.log10(abs(value))))
         mantissa = value / (10**exponent)
         return rf"${mantissa:.1f}\times10^{{{exponent}}}$"
-    return f"{value:.3g}"
+    return f"${value:.3g}$"
 
 
 def symmetric_ticks(limit):
@@ -193,7 +196,7 @@ def plot_operator(name, label, resolution_label, x, y, discrete, analytic, outpu
     x_mesh, y_mesh = np.meshgrid(x, y)
 
     # Three-panel layout
-    fig, axes = plt.subplots(1, 3, figsize=(13.8, 4.75))
+    fig, axes = plt.subplots(1, 3, figsize=(12.0, 3.9), layout="compressed")
     meshes = [
         axes[0].pcolormesh(
             x_mesh, y_mesh, analytic, cmap=CONTOUR_CMAP,
@@ -220,27 +223,25 @@ def plot_operator(name, label, resolution_label, x, y, discrete, analytic, outpu
         (value_ticks, value_ticks, error_ticks),
         ("Value", "Value", "Difference"),
     ):
-        ax.set_title(panel_title, fontsize=10, pad=4)
+        ax.set_title(panel_title, fontsize=10, pad=8)
         ax.set_xlabel("x", fontsize=9)
-        ax.set_ylabel("y", fontsize=9, labelpad=8)
+        ax.set_ylabel("y", fontsize=9, labelpad=5)
         ax.set_xlim(0.0, 1.0)
         ax.set_ylim(0.0, 1.0)
         ax.set_aspect("equal", adjustable="box")
         ax.set_xticks(np.linspace(0.0, 1.0, 5))
         ax.set_yticks(np.linspace(0.0, 1.0, 5))
-        ax.tick_params(labelsize=8)
+        ax.tick_params(labelsize=8, length=3)
 
         # Panel formatting and colorbars
-        colorbar = fig.colorbar(mesh, ax=ax, ticks=ticks, fraction=0.046, pad=0.025)
-        colorbar.set_label(colorbar_label, fontsize=8, labelpad=5)
+        colorbar = fig.colorbar(mesh, ax=ax, ticks=ticks, fraction=0.05, pad=0.02)
+        colorbar.set_label(colorbar_label, fontsize=9, labelpad=5)
         colorbar.ax.yaxis.set_major_formatter(FuncFormatter(format_colorbar))
-        colorbar.ax.tick_params(labelsize=7, length=2)
+        colorbar.ax.tick_params(labelsize=8, length=2)
 
-    fig.suptitle(label, fontsize=10.5, fontweight="normal", y=0.99, linespacing=1.25)
-    fig.text(0.5, 0.89, resolution_label, ha="center", va="top", fontsize=9.5)
-    fig.subplots_adjust(left=0.065, right=0.97, bottom=0.14, top=0.82, wspace=0.39)
+    fig.suptitle(f"{label},  {resolution_label}", fontsize=11, fontweight="normal", linespacing=1.4)
     output_path = output_dir / f"operator_{name}.pdf"
-    fig.savefig(output_path, bbox_inches="tight", facecolor="white")
+    fig.savefig(output_path, dpi=300, bbox_inches="tight", pad_inches=0.05)
     print(f"Saved {output_path}")
     if plt.get_backend().lower() != "agg":
         plt.show()
@@ -261,7 +262,17 @@ def plot_convergence(output_dir):
         for name, _label, _x, _y, discrete, analytic in operator_results(grid):
             errors[name].append(float(np.sqrt(np.mean((discrete - analytic) ** 2))))
 
-    fig, ax = plt.subplots(figsize=(9.2, 6.0), constrained_layout=True)
+    fig, ax = plt.subplots(figsize=(8.0, 4.4), layout="compressed")
+    operator_labels = {
+        "divergence": "Divergence",
+        "gradient_x": "Gradient $x$",
+        "gradient_y": "Gradient $y$",
+        "laplace_phi": r"Laplacian $\phi$",
+        "laplace_u": "Laplacian $u$",
+        "laplace_v": "Laplacian $v$",
+        "convective_u": "Convection $u$",
+        "convective_v": "Convection $v$",
+    }
     markers = ("o", "s", "^", "D", "v", "P", "X", "<")
     for marker, (name, values) in zip(markers, errors.items()):
         values = np.asarray(values)
@@ -273,9 +284,9 @@ def plot_convergence(output_dir):
             marker=marker,
             color=OPERATOR_COLORS[name],
             linestyle=OPERATOR_LINESTYLES[name],
-            linewidth=1.6,
+            linewidth=1.7,
             markersize=5,
-            label=f"{name.replace('_', ' ')}  (p = {order:.2f})",
+            label=f"{operator_labels[name]} ($p={order:.2f}$)",
         )
 
     # First- and second-order references
@@ -283,37 +294,31 @@ def plot_convergence(output_dir):
     ratio = guide_x / inverse_spacing[-1]
     smallest_final_error = min(values[-1] for values in errors.values())
     first_order_anchor = smallest_final_error / 10
-    second_order_anchor = first_order_anchor / 100
+    second_order_anchor = smallest_final_error / 2.5
     ax.loglog(guide_x, first_order_anchor * ratio**-1,
-              color="black", linestyle="--",
-              linewidth=1.5, label="1st-order reference")
+              color="0.58", linestyle="--",
+              linewidth=1.2, label="First order reference")
     ax.loglog(guide_x, second_order_anchor * ratio**-2,
-              color="black", linestyle=":",
-              linewidth=1.8, label="2nd-order reference")
-    ax.set_ylim(bottom=second_order_anchor / 10)
+              color="0.40", linestyle=":",
+              linewidth=1.4, label="Second order reference")
+    ax.set_ylim(bottom=first_order_anchor / 3)
 
-    ax.set_xlabel(r"Inverse grid spacing, $1/h$", fontsize=10)
-    ax.set_ylabel(r"RMS error, $E_N$", fontsize=10, labelpad=10)
-    ax.set_title(
-        "Spatial-operator convergence\n"
-        "Unit-square grids\n"
-        "$N=16, 32, 64, 128, 256, 512, 1024$",
-        fontsize=12,
-        fontweight="normal",
-        pad=14,
-        linespacing=1.45,
-    )
+    ax.set_xlabel(r"Inverse grid spacing, $1/\Delta x$", fontsize=9)
+    ax.set_ylabel("RMS error", fontsize=9)
+    fig.suptitle("Spatial-operator convergence\n"
+                 "Unit-square grids, $N=16$ to $1024$",
+                 fontsize=11, fontweight="normal", linespacing=1.4)
+    ax.tick_params(labelsize=8, length=3)
     ax.set_xticks(inverse_spacing)
     ax.xaxis.set_major_formatter(FuncFormatter(lambda value, _position: f"{value:.0f}"))
     ax.xaxis.set_minor_locator(NullLocator())
     ax.xaxis.set_minor_formatter(NullFormatter())
-    ax.grid(True, which="major", linestyle=":", linewidth=0.7, alpha=0.7)
-    ax.grid(True, which="minor", linestyle=":", linewidth=0.4, alpha=0.35)
-    ax.legend(loc="center left", bbox_to_anchor=(1.02, 0.5),
-              fontsize=8, frameon=False, handlelength=2.2)
+    ax.grid(color="0.88", linewidth=0.6, which="major")
+    ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0),
+              fontsize=9, frameon=False)
 
     output_path = output_dir / "operator_convergence.pdf"
-    fig.savefig(output_path, bbox_inches="tight", facecolor="white")
+    fig.savefig(output_path, dpi=300, bbox_inches="tight", pad_inches=0.05)
     print(f"Saved {output_path}")
     if plt.get_backend().lower() != "agg":
         plt.show()
@@ -330,7 +335,7 @@ def main():
     output_dir.mkdir(exist_ok=True)
 
     # Individual operator figures
-    grid_label = f"$N={grid.nx} \\times {grid.ny}$"
+    grid_label = f"$N={grid.nx}$"
     for name, label, x, y, discrete, analytic in operator_results(grid):
         plot_operator(name, label, grid_label, x, y, discrete, analytic, output_dir)
 
