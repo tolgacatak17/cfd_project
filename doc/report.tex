@@ -1,0 +1,916 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[section]{placeins}
+\usepackage{booktabs}
+\usepackage[numbers,square]{natbib}
+\usepackage[hidelinks]{hyperref}
+\makeatletter
+\setlength{\@fptop}{0pt}
+\makeatother
+\setcounter{topnumber}{4}
+\setcounter{totalnumber}{5}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\textfraction}{0.1}
+\renewcommand{\floatpagefraction}{0.8}
+
+\graphicspath{{../plots/}{plots/}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.35\baselineskip}
+
+\title{Finite-Difference Simulation of Lid-Driven Cavity Flow}
+\author{Tolga Catak}
+\date{December 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+A Python solver was developed for the unsteady, incompressible lid-driven cavity on a staggered Cartesian grid. The solver uses finite-difference spatial operators, no-slip walls as a special case of a general Robin formulation, and sparse linear systems. After a projected Heun startup, it advances convection with Adams--Bashforth and diffusion with Crank--Nicolson, followed by a pressure correction. The implementation was assessed using manufactured fields, boundary-condition and sparse-system checks, and temporal, grid, and CFL studies. Steady solutions were computed for \(Re=100\), \(400\), and \(1000\) on grids from \(N=32\) to \(N=256\), using \(\mathrm{CFL}=0.25\). The resulting centerline velocity profiles were compared with the benchmark data of Ghia et al. and, at \(Re=1000\), Botella and Peyret. At \(N=256\), all RMS differences from the benchmark data are below \(8\times10^{-3}\), and the solutions satisfy the specified steady-state criterion with maximum cell-center divergence on the order of \(10^{-11}\).
+\end{abstract}
+
+\section{Introduction}
+\label{sec:introduction}
+
+The lid-driven cavity is a standard benchmark for incompressible-flow solvers. Its square geometry and simple wall conditions produce a flow with a primary recirculating vortex and smaller secondary vortices that grow as the Reynolds number increases. The discontinuous lid velocity at the upper corners also makes boundary treatment an important part of the problem. These features make the cavity useful for assessing a numerical method across a range of flow regimes \citep{Ghia1982,BotellaPeyret1998}.
+
+The benchmark literature provides reference velocity profiles and flow-field results for comparison. Ghia, Ghia, and Shin \citep{Ghia1982} reported centerline velocity data for Reynolds numbers that include the cases studied here. Botella and Peyret \citep{BotellaPeyret1998} later reported highly accurate spectral results, with extensive data for the cavity flow at \(Re=1000\).
+
+The objective of this project is to implement a modular Python solver for the nondimensional, unsteady two-dimensional Navier--Stokes equations on a staggered grid. The solver starts from rest, advances the flow with a moving lid, and computes the steady cavity solution for \(Re=100,\ 400,\ 1000\). The work includes verification of the discrete operators and solver, grid and time-step studies, and comparison of the computed steady solutions with published benchmark data.
+
+The report first defines the physical problem and nondimensional equations. It then presents the grid, discrete operators, boundary treatment, time integration, and sparse systems. Verification results are followed by the cavity-flow results and benchmark comparisons.
+
+\section{Problem formulation}
+\label{sec:problem-formulation}
+
+The problem is the two-dimensional, incompressible flow in a square cavity driven by a moving top lid. The cavity has characteristic length \(L\), the lid moves at speed \(U\), and the fluid has density \(\rho\) and kinematic viscosity \(\nu\). The model neglects body forces.
+
+The dimensionless variables are defined by
+\[
+x=\frac{x_{\mathrm{dim}}}{L},
+\qquad
+y=\frac{y_{\mathrm{dim}}}{L},
+\qquad
+t=\frac{t_{\mathrm{dim}}U}{L},
+\qquad
+\mathbf{u}=\frac{\mathbf{u}_{\mathrm{dim}}}{U},
+\qquad
+\pi=\frac{p_{\mathrm{dim}}}{\rho U^2}.
+\]
+The Reynolds number is
+\[
+Re=\frac{UL}{\nu}.
+\]
+After nondimensionalization, the governing equations are
+\[
+\nabla\cdot\mathbf{u}=0,
+\]
+\[
+\frac{\partial\mathbf{u}}{\partial t}
++
+(\mathbf{u}\cdot\nabla)\mathbf{u}
+=
+-\nabla\pi
++\frac{1}{Re}\nabla^2\mathbf{u},
+\]
+where \(\mathbf{u}=(u,v)\). In component form,
+\[
+\frac{\partial u}{\partial t}
++u\frac{\partial u}{\partial x}
++v\frac{\partial u}{\partial y}
+=
+-\frac{\partial\pi}{\partial x}
++\frac{1}{Re}\left(
+\frac{\partial^2u}{\partial x^2}
++\frac{\partial^2u}{\partial y^2}
+\right),
+\]
+\[
+\frac{\partial v}{\partial t}
++u\frac{\partial v}{\partial x}
++v\frac{\partial v}{\partial y}
+=
+-\frac{\partial\pi}{\partial y}
++\frac{1}{Re}\left(
+\frac{\partial^2v}{\partial x^2}
++\frac{\partial^2v}{\partial y^2}
+\right).
+\]
+These equations and the nondimensionalization follow the course text \citep{Bisetti2025}.
+
+The dimensionless domain is
+\[
+\Omega=[0,1]\times[0,1].
+\]
+The lid moves to the right at unit speed. The other three walls are stationary, and no slip is imposed:
+\[
+\begin{aligned}
+u(x,1,t)&=1, & v(x,1,t)&=0, &&0<x<1,\\
+u(x,0,t)&=0, & v(x,0,t)&=0, &&0<x<1,\\
+u(0,y,t)&=0, & v(0,y,t)&=0, &&0<y<1,\\
+u(1,y,t)&=0, & v(1,y,t)&=0, &&0<y<1.
+\end{aligned}
+\]
+The lid velocity changes discontinuously at the two upper corners, as in the standard lid-driven cavity problem.
+
+The flow starts from rest in the fluid interior:
+\[
+u(x,y,0)=0,
+\qquad
+v(x,y,0)=0,
+\qquad
+0<x<1,\ 0<y<1.
+\]
+The lid begins moving at \(t=0\). The computation advances the unsteady equations from this initial state until the steady-state criterion in Subsection~\ref{sec:steady-state} is met; it does not solve a separate steady form of the equations.
+
+The cases considered are
+\[
+Re\in\{100,\ 400,\ 1000\}.
+\]
+
+\section{Numerical method}
+\label{sec:numerical-method}
+
+The incompressible Navier--Stokes equations are discretized on a uniform staggered Cartesian grid. The scheme is a fractional-step method. The spatial discretization follows the finite-difference formulation in Chapter 17 of the course text \citep{Bisetti2025}. Time advancement uses a projected Heun startup, followed by Adams--Bashforth 2 (AB2) for convection and Crank--Nicolson (CN) for diffusion.
+
+\subsection{Grid and variable locations}
+
+The computational domain is divided into \(N_x\times N_y\) uniform cells. The grid spacings are
+\[
+\Delta x=\frac{1}{N_x},
+\qquad
+\Delta y=\frac{1}{N_y}.
+\]
+The simulations use \(N_x=N_y=N\), so \(\Delta x=\Delta y=1/N\).
+
+Pressure \(\pi\) and pressure correction \(\phi\) are located at cell centers. The horizontal velocity \(u\) is located at vertical cell faces, and the vertical velocity \(v\) is located at horizontal cell faces. In NumPy \([j,i]\) order, their physical array shapes are
+\[
+\phi:\ (N_y,N_x),
+\qquad
+u:\ (N_y,N_x+1),
+\qquad
+v:\ (N_y+1,N_x).
+\]
+Here \(i\) is the \(x\)-direction column index and \(j\) is the \(y\)-direction row index.
+
+One ghost layer is stored where required:
+\[
+\phi_{\mathrm{padded}}:\ (N_y+2,N_x+2),
+\qquad
+u_{\mathrm{padded}}:\ (N_y+2,N_x+1),
+\qquad
+v_{\mathrm{padded}}:\ (N_y+1,N_x+2).
+\]
+Using zero-based physical indices, the padded-array entries for physical values are \texttt{phi[j+1,i+1]}, \texttt{u[j+1,i]}, and \texttt{v[j,i+1]}, respectively. Thus the physical slices are \texttt{phi[1:-1, 1:-1]}, \texttt{u[1:-1, :]}, and \texttt{v[:, 1:-1]}. Ghost entries extend the fields for boundary stencils; they are not physical cells.
+
+Figure~\ref{fig:staggered-grid} shows the locations of the primary and dual coordinates, the field values, and the ghost coordinates.
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.70\textwidth]{staggered_grid.pdf}
+    \caption{Staggered grid and ghost locations.}
+    \label{fig:staggered-grid}
+\end{figure}
+
+\subsection{Discrete spatial operators}
+
+For each physical pressure cell, the discrete divergence is
+\[
+(D\mathbf{u})_{j,i}
+=
+\frac{u_{j,i+1}-u_{j,i}}{\Delta x}
++
+\frac{v_{j+1,i}-v_{j,i}}{\Delta y},
+\qquad
+0\leq j<N_y,
+\quad
+0\leq i<N_x.
+\]
+It uses the two \(u\)-faces and two \(v\)-faces that bound the cell.
+
+The pressure gradients are evaluated at velocity locations. At interior velocity faces,
+\[
+(G_x\phi)_{j,i}
+=
+\frac{\phi_{j,i}-\phi_{j,i-1}}{\Delta x},
+\qquad 1\leq i<N_x,
+\]
+\[
+(G_y\phi)_{j,i}
+=
+\frac{\phi_{j,i}-\phi_{j-1,i}}{\Delta y},
+\qquad 1\leq j<N_y.
+\]
+The implementation also evaluates these differences at padded edge locations used by the boundary equations.
+
+The scalar Laplacian is evaluated at every physical pressure cell:
+\[
+(L_\phi\phi)_{j,i}
+=
+\frac{\phi_{j,i+1}-2\phi_{j,i}+\phi_{j,i-1}}{\Delta x^2}
++
+\frac{\phi_{j+1,i}-2\phi_{j,i}+\phi_{j-1,i}}{\Delta y^2}.
+\]
+At boundary-adjacent pressure cells, the required neighbors are ghost values.
+
+The velocity Laplacians are evaluated at interior velocity locations. For \(u\), the target range is \(0\leq j<N_y,\ 1\leq i<N_x\):
+\[
+(L_u u)_{j,i}
+=
+\frac{u_{j,i+1}-2u_{j,i}+u_{j,i-1}}{\Delta x^2}
++
+\frac{u_{j+1,i}-2u_{j,i}+u_{j-1,i}}{\Delta y^2}.
+\]
+For \(v\), the target range is \(1\leq j<N_y,\ 0\leq i<N_x\):
+\[
+(L_v v)_{j,i}
+=
+\frac{v_{j,i+1}-2v_{j,i}+v_{j,i-1}}{\Delta x^2}
++
+\frac{v_{j+1,i}-2v_{j,i}+v_{j-1,i}}{\Delta y^2}.
+\]
+The padded arrays provide the ghost neighbors in these boundary-adjacent stencils.
+
+Velocities are averaged to pressure-cell centers:
+\[
+\widehat{u}_{j,i}=\frac{u_{j,i}+u_{j,i+1}}{2},
+\qquad
+\widehat{v}_{j,i}=\frac{v_{j,i}+v_{j+1,i}}{2}.
+\]
+The cross-component velocities are then interpolated to the momentum locations:
+\[
+\widetilde{v}^{\,u}_{j,i}
+=
+\frac{\widehat{v}_{j,i-1}+\widehat{v}_{j,i}}{2},
+\qquad
+\widetilde{u}^{\,v}_{j,i}
+=
+\frac{\widehat{u}_{j-1,i}+\widehat{u}_{j,i}}{2}.
+\]
+Centered differences give the convective terms
+\[
+(N_u)_{j,i}
+=
+-u_{j,i}\frac{u_{j,i+1}-u_{j,i-1}}{2\Delta x}
+-\widetilde{v}^{\,u}_{j,i}
+\frac{u_{j+1,i}-u_{j-1,i}}{2\Delta y},
+\]
+\[
+(N_v)_{j,i}
+=
+-\widetilde{u}^{\,v}_{j,i}
+\frac{v_{j,i+1}-v_{j,i-1}}{2\Delta x}
+-v_{j,i}\frac{v_{j+1,i}-v_{j-1,i}}{2\Delta y}.
+\]
+The outputs are evaluated at interior \(u\)- and \(v\)-momentum locations. Ghost values provide centered-stencil neighbors near the walls. Operator accuracy and convergence figures are presented in the Verification section.
+
+\subsection{Velocity boundary conditions and ghost values}
+
+The general Robin conditions are written separately for the two velocity components:
+\[
+a u+b\frac{\partial u}{\partial n}=g_u,
+\qquad
+a v+b\frac{\partial v}{\partial n}=g_v,
+\]
+where \(n\) is the outward normal. The project code accepts general \(a\), \(b\), and prescribed values \(g_u\) and \(g_v\).
+
+At the horizontal walls, \(u\) is stored half a cell from the wall. Its general ghost-value formulas are
+\[
+u_{-1,i}
+=
+\frac{2\Delta y\,g_{u,\mathrm{bottom}}
+-(a\Delta y-2b)u_{0,i}}
+{a\Delta y+2b},
+\qquad
+u_{N_y,i}
+=
+\frac{2\Delta y\,g_{u,\mathrm{top}}
+-(a\Delta y-2b)u_{N_y-1,i}}
+{a\Delta y+2b}.
+\]
+Here \(u_{0,i}\) and \(u_{N_y-1,i}\) are the first physical \(u\)-values next to the bottom and top walls, respectively; \(u_{-1,i}\) and \(u_{N_y,i}\) are their ghost values.
+
+At the vertical walls, \(v\) is stored half a cell from the wall. Its general ghost-value formulas are
+\[
+v_{j,-1}
+=
+\frac{2\Delta x\,g_{v,\mathrm{left}}
+-(a\Delta x-2b)v_{j,0}}
+{a\Delta x+2b},
+\qquad
+v_{j,N_x}
+=
+\frac{2\Delta x\,g_{v,\mathrm{right}}
+-(a\Delta x-2b)v_{j,N_x-1}}
+{a\Delta x+2b}.
+\]
+Here \(v_{j,0}\) and \(v_{j,N_x-1}\) are the first physical \(v\)-values next to the left and right walls; \(v_{j,-1}\) and \(v_{j,N_x}\) are their ghost values.
+
+The wall-normal components are stored directly on their walls. Their general wall-value formulas are
+\[
+u_{j,0}
+=
+\frac{2\Delta x\,g_{u,\mathrm{left}}
++4b\,u_{j,1}-b\,u_{j,2}}
+{2a\Delta x+3b},
+\qquad
+u_{j,N_x}
+=
+\frac{2\Delta x\,g_{u,\mathrm{right}}
++4b\,u_{j,N_x-1}-b\,u_{j,N_x-2}}
+{2a\Delta x+3b},
+\]
+\[
+v_{0,i}
+=
+\frac{2\Delta y\,g_{v,\mathrm{bottom}}
++4b\,v_{1,i}-b\,v_{2,i}}
+{2a\Delta y+3b},
+\qquad
+v_{N_y,i}
+=
+\frac{2\Delta y\,g_{v,\mathrm{top}}
++4b\,v_{N_y-1,i}-b\,v_{N_y-2,i}}
+{2a\Delta y+3b}.
+\]
+
+The cavity calculations use \(a=1,\ b=0\). These formulas simplify to
+\[
+u_{j,0}=g_{u,\mathrm{left}},
+\qquad
+u_{j,N_x}=g_{u,\mathrm{right}},
+\qquad
+v_{0,i}=g_{v,\mathrm{bottom}},
+\qquad
+v_{N_y,i}=g_{v,\mathrm{top}},
+\]
+for wall values stored directly on the wall, and
+\[
+u_{-1,i}=2g_{u,\mathrm{bottom}}-u_{0,i},
+\qquad
+u_{N_y,i}=2g_{u,\mathrm{top}}-u_{N_y-1,i},
+\]
+\[
+v_{j,-1}=2g_{v,\mathrm{left}}-v_{j,0},
+\qquad
+v_{j,N_x}=2g_{v,\mathrm{right}}-v_{j,N_x-1},
+\]
+for ghost values. The lid value is \(g_{u,\mathrm{top}}=1\); all other prescribed wall velocities are zero. Thus, at the moving lid, the \(u\)-ghost value is \(2-u_{N_y-1,i}\). At a stationary wall, the ghost value is the negative of the adjacent physical velocity.
+
+Predictor boundary rows include the pressure-correction gradient so that the corrected velocities satisfy the prescribed wall values. For example, at the bottom wall,
+\[
+u^\ast_{-1,i}+u^\ast_{0,i}
+=
+2g_{u,\mathrm{bottom}}
++\Delta t\left[
+(G_x\phi^n)_{-1,i}+(G_x\phi^n)_{0,i}
+\right].
+\]
+At a wall where the velocity component is stored directly,
+\[
+u^\ast_{\mathrm{wall}}
+=
+g_u+\Delta t(G_x\phi^n)_{\mathrm{wall}},
+\qquad
+v^\ast_{\mathrm{wall}}
+=
+g_v+\Delta t(G_y\phi^n)_{\mathrm{wall}}.
+\]
+After the correction, the wall-normal velocity condition is satisfied exactly. The tangential velocity has a small error because the predictor uses \(\phi^n\) while the correction uses \(\phi^{n+1}\). This error is second order in \(\Delta t\), except in the startup step, where \(\phi^0=0\) makes it first order. The velocity ghost values are then reset so that the tangential wall condition is also satisfied exactly.
+
+Figure~\ref{fig:bcs-locations} shows the physical and ghost locations used for these conditions.
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=\textwidth]{bcs_locations.pdf}
+    \caption{Velocity and pressure-correction locations used for the wall and ghost boundary conditions.}
+    \label{fig:bcs-locations}
+\end{figure}
+
+\subsection{Time integration and startup}
+
+At interior momentum locations, the semidiscrete equations are
+\[
+\frac{d u}{dt}
+=
+N_u-\frac{\partial\pi}{\partial x}
++\frac{1}{Re}L_u u,
+\qquad
+\frac{d v}{dt}
+=
+N_v-\frac{\partial\pi}{\partial y}
++\frac{1}{Re}L_v v.
+\]
+The predictor treats convection explicitly and diffusion with Crank--Nicolson. The AB2/CN equation for \(u\) is
+\[
+\frac{u^\ast-u^n}{\Delta t}
+=
+\frac{3}{2}N_u^n-\frac{1}{2}N_u^{n-1}
++\frac{1}{2Re}\left(L_u u^\ast+L_u u^n\right).
+\]
+Equivalently,
+\[
+\left(I-\frac{\Delta t}{2Re}L_u\right)u^\ast
+=
+u^n
++\frac{\Delta t}{2}\left(3N_u^n-N_u^{n-1}\right)
++\frac{\Delta t}{2Re}L_u u^n.
+\]
+The \(v\)-predictor uses the same equation with \(u\) replaced by \(v\). Pressure-correction gradients enter the predictor boundary rows; they do not appear in the interior predictor equation.
+
+AB2 requires convection at two time levels, but the initial state provides only \(N^0\). The first step is therefore computed with a projected Heun startup. The solver evaluates \(N_u^0=N_u(u^0,v^0)\) and \(N_v^0=N_v(u^0,v^0)\), then forms provisional Euler-convection predictors with CN diffusion:
+\[
+\left(I-\frac{\Delta t}{2Re}L_u\right)u_E^\ast
+=
+u^0+\Delta t N_u^0+\frac{\Delta t}{2Re}L_u u^0,
+\]
+with the analogous equation for \(v_E^\ast\). The provisional velocities are pressure-corrected to obtain \(u_E,v_E\), and the endpoint convection \(N_u^E,N_v^E\) is evaluated.
+
+The accepted startup predictors use the average of the initial and provisional endpoint convection:
+\[
+\left(I-\frac{\Delta t}{2Re}L_u\right)u_1^\ast
+=
+u^0
++\frac{\Delta t}{2}\left(N_u^0+N_u^E\right)
++\frac{\Delta t}{2Re}L_u u^0.
+\]
+The same equation is used for \(v_1^\ast\). After pressure correction, the accepted fields \(u^1,v^1\) provide \(N_u^1,N_v^1\). The first AB2 step then uses \(N^1\) and \(N^0\); the provisional state is used only to evaluate the endpoint convection.
+
+\subsection{Pressure correction}
+
+The predictor velocity is generally not divergence-free. The corrected velocities are
+\[
+u^{n+1}=u^\ast-\Delta t\,G_x\phi^{n+1},
+\qquad
+v^{n+1}=v^\ast-\Delta t\,G_y\phi^{n+1}.
+\]
+Applying the discrete divergence and imposing \(D(u^{n+1},v^{n+1})=0\) gives
+\[
+\Delta t\,DG\phi^{n+1}=D(u^\ast,v^\ast).
+\]
+At each physical pressure cell, this is the five-point Poisson equation
+\[
+\Delta t\left[
+\frac{\phi^{n+1}_{j,i+1}-2\phi^{n+1}_{j,i}+\phi^{n+1}_{j,i-1}}{\Delta x^2}
++
+\frac{\phi^{n+1}_{j+1,i}-2\phi^{n+1}_{j,i}+\phi^{n+1}_{j-1,i}}{\Delta y^2}
+\right]
+=
+(D\mathbf{u}^\ast)_{j,i}.
+\]
+The pressure-correction ghost values depend on the unknown \(\phi^{n+1}\), so their relations are included as rows in the same sparse system. With zero wall-normal velocity, they reduce to
+\[
+\begin{aligned}
+\phi^{n+1}_{j,-1}
+&=\phi^{n+1}_{j,0}-\frac{\Delta x}{\Delta t}u^\ast_{j,0},
+&
+\phi^{n+1}_{j,N_x}
+&=\phi^{n+1}_{j,N_x-1}+\frac{\Delta x}{\Delta t}u^\ast_{j,N_x},
+\\
+\phi^{n+1}_{-1,i}
+&=\phi^{n+1}_{0,i}-\frac{\Delta y}{\Delta t}v^\ast_{0,i},
+&
+\phi^{n+1}_{N_y,i}
+&=\phi^{n+1}_{N_y-1,i}+\frac{\Delta y}{\Delta t}v^\ast_{N_y,i}.
+\end{aligned}
+\]
+These relations make the corrected normal velocity zero at each wall.
+
+The pressure-correction equation has a constant nullspace. The value in the bottom-left cell is fixed to zero, \(\phi^{n+1}_{0,0}=0\), to set the gauge; this choice does not affect the velocity correction, which depends on pressure gradients. The physical pressure is reconstructed as
+\[
+\pi^{n+1}
+=
+\phi^{n+1}-\frac{\Delta t}{2Re}L_\phi\phi^{n+1},
+\]
+and its spatial mean is removed. For the steady cavity pressure plots, the pressure is shifted to zero at the cavity center.
+
+\subsection{Sparse systems and implementation}
+
+The predictor and pressure-correction equations are assembled as sparse matrices. Each padded field is flattened in row-major order, with array entry \((j,i)\) assigned vector index \(k=j\,n_{\mathrm{cols}}+i\). For a square \(N\times N\) grid, the numbers of unknowns are
+\[
+n_u=n_v=(N+2)(N+1),
+\qquad
+n_\phi=(N+2)^2.
+\]
+The sparse matrices are assembled from coordinate triplets and converted to CSR format. For fixed grid size, time step, and Reynolds number, their LU factors are reused as the right-hand sides change over time.
+
+The sparsity figure uses a unit-square \(16\times16\) illustrative grid. Its velocity systems each have 306 unknowns, and its pressure-correction system has 324. Table~\ref{tab:system-sizes} gives the counts for that grid and the production grids.
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Unknown counts in the padded velocity and pressure-correction systems.}
+    \label{tab:system-sizes}
+    \vspace{8pt}
+    \begin{tabular}{rrrr}
+        \toprule
+        \(N\) & \(n_u\) & \(n_v\) & \(n_\phi\) \\
+        \midrule
+        16  & 306    & 306    & 324 \\
+        32  & 1,122  & 1,122  & 1,156 \\
+        64  & 4,290  & 4,290  & 4,356 \\
+        128 & 16,770 & 16,770 & 16,900 \\
+        256 & 66,306 & 66,306 & 66,564 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+Figure~\ref{fig:linear-sparsity} shows the matrix sparsity patterns for \(N=16\).
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=\textwidth]{linear_systems_sparsity.pdf}
+    \caption{Sparse matrix structure for the \(N=16\) illustrative grid.}
+    \label{fig:linear-sparsity}
+\end{figure}
+
+Figure~\ref{fig:code-structure} summarizes the code modules and calculation flow.
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=\textwidth]{code_structure.pdf}
+    \caption{Code organization and calculation flow for the cavity solver.}
+    \label{fig:code-structure}
+\end{figure}
+
+\subsection{Simulation settings and steady-state criterion}
+\label{sec:steady-state}
+
+The simulations use \(N=32,\ 64,\ 128,\ 256\) cells in each direction. The Reynolds numbers are listed in Section~\ref{sec:problem-formulation}. The lid speed is \(U_{\mathrm{lid}}=1\), and the time step is set using
+\[
+\mathrm{CFL}
+=
+\frac{U_{\mathrm{lid}}\Delta t}{\Delta x}
+=0.25,
+\qquad
+\Delta t=0.25\,\Delta x.
+\]
+Each case is advanced until \(t_{\max}=200\) or until the maximum physical velocity change rate
+\[
+R_s^n
+=
+\frac{1}{\Delta t}
+\max\left(
+\max_{j,i}|u^{n+1}_{j,i}-u^n_{j,i}|,
+\max_{j,i}|v^{n+1}_{j,i}-v^n_{j,i}|
+\right)
+\]
+is below \(10^{-6}\) for 20 consecutive steps. The saved steady fields and residual histories are used for the benchmark comparisons and results reported later.
+
+\FloatBarrier
+
+\section{Verification}
+\label{sec:verification}
+
+The implementation was examined in stages: the spatial operators, boundary-condition equations, sparse systems, and complete time-stepping procedure. Manufactured fields with known derivatives were used for the spatial operators. The boundary and sparse-system equations were checked by substituting the computed values back into their discrete equations. Temporal, grid, and CFL studies were used to assess the integrated solver. These checks assess the numerical implementation; comparison with published cavity-flow benchmarks is presented in the Results and Discussion section.
+
+\subsection{Spatial operators}
+
+The spatial operators were compared with analytical results for smooth manufactured fields:
+\[
+u(x,y)=\sin(\pi x)\cos(\pi y),\qquad
+v(x,y)=\cos(\pi x)\sin(\pi y),\qquad
+\phi(x,y)=\sin(\pi x)\sin(\pi y).
+\]
+Analytical and discrete values were evaluated at the same staggered-grid locations. The comparison figures in Appendix~\ref{app:operator-comparisons} show the analytical result, the discrete result, and their difference for each operator.
+
+The root-mean-square error is
+\[
+E_{\mathrm{RMS}}
+=
+\left[
+\frac{1}{M}
+\sum_{k=1}^{M}
+\left(q_k^{\mathrm{discrete}}-q_k^{\mathrm{analytical}}\right)^2
+\right]^{1/2},
+\]
+where \(M\) is the number of output locations. The observed order between successive grids is
+\[
+p
+=
+\frac{\log(E_h/E_{h/2})}{\log 2}.
+\]
+Figure~\ref{fig:verify-operator-convergence} summarizes the RMS error as the grid is refined and includes first- and second-order reference slopes. The orders in the legend are fitted over all grids and range from 2.00 to 2.01.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\textwidth]{operator_convergence.pdf}
+\caption{RMS error of the spatial operators under grid refinement. The reference lines indicate first- and second-order convergence.}
+\label{fig:verify-operator-convergence}
+\end{figure}
+
+\subsection{Boundary conditions and sparse systems}
+
+The boundary-condition routines were checked for a general Robin condition and its Dirichlet and Neumann limits. The checks cover velocity ghost values, velocity wall values, predictor ghost and wall values, and pressure-correction ghost values on all four sides. The computed values were substituted into the corresponding discrete boundary equations, and values outside the target locations were checked for unintended changes.
+
+The sparse systems for the \(u\)-predictor, \(v\)-predictor, and pressure correction were checked by comparing their assembled matrices and right-hand sides with reference row equations. The systems were checked for the Robin condition and its Dirichlet and Neumann limits. After solving, the linear-system residuals were evaluated. Projection checks also examined the corrected wall velocities and the resulting divergence for the Dirichlet case.
+
+\subsection{Time-stepping and refinement studies}
+
+The solver was checked from initialization through its projected Heun startup and subsequent AB2 steps. The temporal-refinement study holds the grid and final time fixed, then compares successive time-step refinements using RMS differences in \(u\), \(v\), and the pressure \(\pi\). Figure~\ref{fig:verify-temporal-refinement} plots each comparison at the larger time step \(\Delta t\); each point compares the solutions at \(\Delta t\) and \(\Delta t/2\). The velocity differences approach a factor of four under time-step halving, while the pressure differences approach a factor of two.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\textwidth]{solver_temporal_refinement.pdf}
+\caption{Temporal refinement using RMS differences between successive solutions. Each point compares the solutions at \(\Delta t\) and \(\Delta t/2\), and is plotted at the larger time step \(\Delta t\).}
+\label{fig:verify-temporal-refinement}
+\end{figure}
+
+The grid-refinement study holds the lid-based CFL and final time fixed. Solutions on adjacent grids are compared after restricting the finer-grid fields to the coarser grid. A small box at each lid corner is excluded from the differences because the lid velocity is discontinuous there. Figure~\ref{fig:verify-grid-refinement} plots each comparison at the finer resolution \(N\); each point compares the solution on grid \(N\) with the one on grid \(N/2\).
+
+The \(N=512\) and \(N=1024\) solutions used a transform-based solver that solves the same discrete equations and matches the main solver to rounding error. Each excluded box is \(1/32\times1/32\), and together they cover 0.2\% of the cavity area. With these boxes excluded, the observed orders on the finest grids are 2.04 for \(u\) and 2.05 for \(v\). For the velocities, the boxes contain interior points only from the plotted \(N=128\) onward, so the points at coarser resolutions still include the corner effect. Over the whole cavity, the corner singularities reduce the velocity order to about one.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\textwidth]{solver_grid_refinement.pdf}
+\caption{Grid refinement using RMS differences between adjacent solutions. Each point compares the solution on grid \(N\) with the one on grid \(N/2\), and is plotted at the finer resolution \(N\). A \(1/32\times1/32\) box at each lid corner is excluded from all differences.}
+\label{fig:verify-grid-refinement}
+\end{figure}
+
+The CFL-sensitivity study compares velocity fields from runs on a fixed grid and at a common final time. RMS differences are measured relative to the run with the smallest CFL value. This study shows how the time-step choice affects the computed transient and identifies cases in which the solver detects instability. Figure~\ref{fig:verify-cfl-sensitivity} shows that the differences remain below \(10^{-5}\) up to \(\mathrm{CFL}=1.6\). They rise to about 0.12 in \(u\) and 0.16 in \(v\) at \(\mathrm{CFL}=2.0\), and the run at \(\mathrm{CFL}=2.5\) is unstable.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\textwidth]{solver_cfl_sensitivity.pdf}
+\caption{RMS velocity differences in the CFL-sensitivity study relative to the smallest-CFL run on the same grid.}
+\label{fig:verify-cfl-sensitivity}
+\end{figure}
+
+Figure~\ref{fig:verify-solver-diagnostics} shows a longer transient diagnostic run, which tracks the maximum cell-center divergence and the maximum change in each velocity field between consecutive time steps.
+
+\begin{figure}[tbp]
+\centering
+\includegraphics[width=\textwidth]{solver_diagnostics.pdf}
+\caption{Maximum cell-center divergence and velocity change during the solver diagnostic run.}
+\label{fig:verify-solver-diagnostics}
+\end{figure}
+
+Together, these studies assess the spatial discretization, boundary treatment, sparse-system solution, projection, and time advancement.
+
+\FloatBarrier
+
+\section{Results and discussion}
+\label{sec:results}
+
+The cavity was computed for \(Re=100\), \(400\), and \(1000\) on four successively refined grids, from \(N=32\) to \(N=256\), using \(\mathrm{CFL}=0.25\). All twelve runs reached the specified steady-state criterion: the maximum rate of change of the physical velocity values remained below \(10^{-6}\) for twenty consecutive time steps. The results first summarize convergence to steady state and then compare the centerline profiles with published benchmark data.
+
+\subsection{Steady-state convergence}
+
+Figure~\ref{fig:cavity-steady-history} shows the velocity-change rate and maximum cell-center divergence on the finest grid. The velocity-change rate decreases to the stopping threshold for each Reynolds number, while the maximum divergence remains below \(4\times10^{-11}\) throughout each run.
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=\textwidth]{cavity_steady_history.pdf}
+    \caption{Velocity-change rate and maximum cell-center divergence during the \(N=256\) runs at \(\mathrm{CFL}=0.25\).}
+    \label{fig:cavity-steady-history}
+\end{figure}
+
+The momentum residual histories in Figure~\ref{fig:cavity-residuals} decrease as the flow approaches steady state. Table~\ref{tab:steady-results} summarizes the final diagnostics for the finest grid. Here \(R_u\) and \(R_v\) are the RMS residuals of the steady \(x\)- and \(y\)-momentum equations. The maximum cell-center divergence is approximately \(10^{-11}\), and both momentum residuals are below \(5\times10^{-7}\) in all three cases.
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=\textwidth]{cavity_residuals.pdf}
+    \caption{Momentum and continuity residual histories for the \(N=256\) runs at \(\mathrm{CFL}=0.25\).}
+    \label{fig:cavity-residuals}
+\end{figure}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Final steady-state diagnostics on the \(N=256\) grid with \(\mathrm{CFL}=0.25\).}
+    \label{tab:steady-results}
+    \vspace{8pt}
+    \begin{tabular}{ccccc}
+        \toprule
+        \(Re\) & \(t_{\mathrm{steady}}\) & \(\|\nabla\cdot\mathbf{u}\|_{\infty}\) & \(R_u\) & \(R_v\) \\
+        \midrule
+        100  & 22.09  & \(5.91\times10^{-12}\) & \(4.28\times10^{-7}\) & \(3.99\times10^{-7}\) \\
+        400  & 50.05  & \(9.00\times10^{-12}\) & \(3.38\times10^{-7}\) & \(3.29\times10^{-7}\) \\
+        1000 & 110.76 & \(1.15\times10^{-11}\) & \(4.14\times10^{-7}\) & \(3.89\times10^{-7}\) \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\subsection{Benchmark profiles and flow structure}
+
+Ghia, Ghia, and Shin \citep{Ghia1982} provide reference centerline profiles for all three Reynolds numbers considered here. For \(Re=1000\), the comparison also includes the spectral results of Botella and Peyret \citep{BotellaPeyret1998}. Figures~\ref{fig:cavity-re100}--\ref{fig:cavity-re1000} show the flow contours and the horizontal and vertical centerline profiles for each case. The stream function satisfies \(u=\partial\psi/\partial y\) and \(v=-\partial\psi/\partial x\), and the vorticity is \(\omega=\partial v/\partial x-\partial u/\partial y\). Blue contours are negative, rust contours are positive, and gray marks zero. Each profile plot includes the four simulated grid resolutions, allowing the grid dependence to be viewed with the benchmark comparison.
+
+At \(Re=100\), the flow is dominated by a primary recirculation cell. The streamlines and vorticity contours in Figure~\ref{fig:cavity-contours-re100} show this structure, while Figure~\ref{fig:cavity-centerlines-re100} compares the centerline profiles across grids with the Ghia et al. data.
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=\textwidth]{cavity_contours_Re100.pdf}
+    \caption{Steady streamlines, vorticity, and pressure contours for \(Re=100\) on the \(N=256\) grid.}
+    \label{fig:cavity-contours-re100}
+    \label{fig:cavity-re100}
+\end{figure}
+
+The centerline profiles in Figure~\ref{fig:cavity-centerlines-re100} follow the benchmark data closely. At \(Re=400\), the stronger circulation and sharper velocity gradients are visible in both the contours and the profiles (Figures~\ref{fig:cavity-contours-re400} and~\ref{fig:cavity-centerlines-re400}).
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=\textwidth]{cavity_centerlines_Re100.pdf}
+    \caption{Horizontal and vertical centerline velocity profiles for \(Re=100\) on the four grids, compared with Ghia et al. \citep{Ghia1982}.}
+    \label{fig:cavity-centerlines-re100}
+\end{figure}
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=\textwidth]{cavity_contours_Re400.pdf}
+    \caption{Steady streamlines, vorticity, and pressure contours for \(Re=400\) on the \(N=256\) grid.}
+    \label{fig:cavity-contours-re400}
+\end{figure}
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=\textwidth]{cavity_centerlines_Re400.pdf}
+    \caption{Horizontal and vertical centerline velocity profiles for \(Re=400\) on the four grids, compared with Ghia et al. \citep{Ghia1982}.}
+    \label{fig:cavity-centerlines-re400}
+\end{figure}
+
+At \(Re=1000\), both bottom corner vortices are larger, the primary vortex center lies closer to the cavity center, and the vorticity is concentrated in thin layers near the walls. The centerline profiles are compared with both the Ghia et al. data and the higher-accuracy spectral results of Botella and Peyret (Figures~\ref{fig:cavity-contours-re1000} and~\ref{fig:cavity-centerlines-re1000}).
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.94\textwidth]{cavity_contours_Re1000.pdf}
+    \caption{Steady streamlines, vorticity, and pressure contours for \(Re=1000\) on the \(N=256\) grid.}
+    \label{fig:cavity-contours-re1000}
+\end{figure}
+
+\begin{figure}[!htbp]
+    \centering
+    \includegraphics[width=0.94\textwidth]{cavity_centerlines_Re1000.pdf}
+    \caption{Horizontal and vertical centerline velocity profiles for \(Re=1000\) on the four grids, compared with Ghia et al. \citep{Ghia1982} and Botella and Peyret \citep{BotellaPeyret1998}.}
+    \label{fig:cavity-centerlines-re1000}
+    \label{fig:cavity-re1000}
+\end{figure}
+
+For a quantitative comparison, the numerical centerline profiles on the \(N=128\) grid were evaluated at the benchmark coordinates using cubic-spline interpolation. Table~\ref{tab:centerline-rms} reports the resulting root-mean-square (RMS) differences. These values are differences from the tabulated benchmark profiles, not errors against an exact solution. The \(N=128\) grid matches the \(129\times129\) points used by Ghia et al. On the \(N=256\) grid at \(Re=1000\), the differences from Botella and Peyret decrease to \(1.94\times10^{-3}\) in \(u\) and \(2.07\times10^{-3}\) in \(v\).
+
+\begin{table}[!htbp]
+    \centering
+    \caption{RMS differences between the \(N=128\) numerical centerline profiles and published benchmark data. One Ghia et al. value, \(v=-0.23827\) at \(Re=400\), \(x=0.9063\), is omitted because it is inconsistent with the neighboring tabulated values.}
+    \vspace{8pt}
+    \label{tab:centerline-rms}
+    \begin{tabular}{cccc}
+        \toprule
+        \(Re\) & Reference & RMS difference in \(u\) & RMS difference in \(v\) \\
+        \midrule
+        100  & Ghia et al.        & \(2.10\times10^{-3}\) & \(4.53\times10^{-3}\) \\
+        400  & Ghia et al.        & \(1.52\times10^{-3}\) & \(1.70\times10^{-3}\) \\
+        1000 & Ghia et al.        & \(4.85\times10^{-3}\) & \(4.13\times10^{-3}\) \\
+        1000 & Botella and Peyret & \(7.74\times10^{-3}\) & \(8.17\times10^{-3}\) \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+A modular Python solver for the unsteady, incompressible lid-driven cavity was developed using a staggered grid, finite-difference operators, no-slip walls as a special case of a general Robin formulation, and sparse linear systems. After a projected Heun startup, the solver advances convection with Adams--Bashforth and diffusion with Crank--Nicolson, followed by a pressure correction.
+
+The implementation was assessed using manufactured fields, boundary-condition and sparse-system checks, and temporal, grid, and CFL studies. For \(Re=100\), \(400\), and \(1000\), the cavity simulations reached the prescribed steady-state criterion. The resulting centerline velocity profiles showed agreement with the selected benchmark data, while the flow contours captured the expected changes in cavity structure with Reynolds number.
+
+The present assessment is limited to the two-dimensional square cavity, the Reynolds numbers considered, and the tested grid resolutions. Further work could extend the solver to additional geometries or flow regimes and validate those cases against appropriate reference data.
+
+\section*{Code availability}
+
+The Python source code, verification scripts, and plotting scripts are maintained in the project’s public GitHub repository: \url{https://github.com/tolgacatak17/cfd_project}.
+
+\FloatBarrier
+
+\begin{thebibliography}{9}
+\bibitem{Ghia1982}
+U. Ghia, K. N. Ghia, and C. T. Shin, ``High-Re solutions for incompressible flow using the Navier--Stokes equations and a multigrid method,''
+\textit{Journal of Computational Physics}, vol. 48, no. 3, pp. 387--411, 1982,
+doi: 10.1016/0021-9991(82)90058-4.
+
+\bibitem{BotellaPeyret1998}
+O. Botella and R. Peyret, ``Benchmark spectral results on the lid-driven cavity flow,''
+\textit{Computers \& Fluids}, vol. 27, no. 4, pp. 421--433, 1998,
+doi: 10.1016/S0045-7930(98)00002-4.
+
+\bibitem{Bisetti2025}
+F. Bisetti, \textit{Introduction to Computational Fluid Dynamics},
+course textbook, August 24, 2025.
+\end{thebibliography}
+
+\FloatBarrier
+
+\appendix
+\section{Spatial-operator comparisons}
+\label{app:operator-comparisons}
+\setlength{\intextsep}{6pt}
+
+The following figures compare analytical and discrete operator values and show their difference for the manufactured fields defined in Section~\ref{sec:verification}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.87\textwidth]{operator_divergence.pdf}
+\caption{Analytical and discrete divergence, and their difference, for the manufactured velocity field.}
+\label{fig:verify-divergence}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.87\textwidth]{operator_gradient_x.pdf}
+\caption{Analytical and discrete \(x\)-gradient of \(\phi\), and their difference.}
+\label{fig:verify-gradient-x}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.87\textwidth]{operator_gradient_y.pdf}
+\caption{Analytical and discrete \(y\)-gradient of \(\phi\), and their difference.}
+\label{fig:verify-gradient-y}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.87\textwidth]{operator_laplace_phi.pdf}
+\caption{Analytical and discrete scalar Laplacian, and their difference.}
+\label{fig:verify-laplace-phi}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.87\textwidth]{operator_laplace_u.pdf}
+\caption{Analytical and discrete Laplacian of \(u\), and their difference.}
+\label{fig:verify-laplace-u}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.87\textwidth]{operator_laplace_v.pdf}
+\caption{Analytical and discrete Laplacian of \(v\), and their difference.}
+\label{fig:verify-laplace-v}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.87\textwidth]{operator_convective_u.pdf}
+\caption{Analytical and discrete \(u\)-convection, and their difference.}
+\label{fig:verify-convection-u}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.87\textwidth]{operator_convective_v.pdf}
+\caption{Analytical and discrete \(v\)-convection, and their difference.}
+\label{fig:verify-convection-v}
+\end{figure}
+
+\section{Additional cavity field maps}
+\label{app:cavity-field-maps}
+
+The following supplementary plots show the velocity components and pressure field for the finest-grid cavity solutions. The main discussion uses the flow-contour and centerline figures in Section~\ref{sec:results}.
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}[c]{0.68\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{cavity_velocity_Re100.pdf}
+    \end{minipage}\hfill
+    \begin{minipage}[c]{0.25\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{cavity_pressure_Re100.pdf}
+    \end{minipage}
+    \caption{Steady horizontal velocity, vertical velocity, and speed (left) and pressure field (right) for \(Re=100\), \(N=256\).}
+    \label{fig:cavity-fields-re100}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}[c]{0.68\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{cavity_velocity_Re400.pdf}
+    \end{minipage}\hfill
+    \begin{minipage}[c]{0.25\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{cavity_pressure_Re400.pdf}
+    \end{minipage}
+    \caption{Steady horizontal velocity, vertical velocity, and speed (left) and pressure field (right) for \(Re=400\), \(N=256\).}
+    \label{fig:cavity-fields-re400}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}[c]{0.68\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{cavity_velocity_Re1000.pdf}
+    \end{minipage}\hfill
+    \begin{minipage}[c]{0.25\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{cavity_pressure_Re1000.pdf}
+    \end{minipage}
+    \caption{Steady horizontal velocity, vertical velocity, and speed (left) and pressure field (right) for \(Re=1000\), \(N=256\).}
+    \label{fig:cavity-fields-re1000}
+\end{figure}
+
+\end{document}
