@@ -1,16 +1,22 @@
 """Printed time-stepping checks for the lid-driven cavity solver."""
 
+from hashlib import sha256
+from pathlib import Path
+from tempfile import gettempdir
+
 import numpy as np
 from scipy.fft import dst, idst, dctn, idctn
 
 from src.grid import Grid2D
 from src.operators import gradient_x, gradient_y, divergence
-from src.operators import laplace_u, laplace_v, convective_u, convective_v
+from src.operators import laplace_u, laplace_v, convective_u, convective_v, pressure_from_phi
 from src.boundary_conditions import apply_velocity_ghost_bcs, apply_predictor_ghost_bcs
+from src.linear_systems import factor_systems
 from src.solver import advance_ab2, initialize_state, startup_heun
 
 
 SINGLE_N = 32
+PRODUCTION_MAX_N = 256
 GRID_SIZES = (4, 8, 16, 32, 64, 128, 256, 512, 1024)
 CFL_VALUES = (0.125, 0.25, 0.5, 0.8, 1.0, 1.25, 1.6, 2.0, 2.5)
 CFL_FINAL_TIME = 10.0
@@ -97,26 +103,33 @@ def fast_advance(u, v, phi, nu, nv, old_u, old_v, grid, dt, Re):
 
 
 def study_case(grid, dt, Re, steps):
-    """Run equivalent cavity equations and cache completed study results."""
-    from pathlib import Path
-    from tempfile import gettempdir
-
-    cache = Path(gettempdir()) / "cfd_solver_studies_v2"
+    """Run one cavity case and cache the completed result."""
+    # The cache name follows the source files, so edited code never reuses old results
+    sources = [*sorted((Path(__file__).resolve().parents[1] / "src").glob("*.py")), Path(__file__)]
+    version = sha256(b"".join(path.read_bytes() for path in sources if path.name != "run_cavity.py")).hexdigest()[:12]
+    cache = Path(gettempdir()) / f"cfd_solver_studies_{version}"
     cache.mkdir(exist_ok=True)
     path = cache / f"N{grid.nx}_dt{dt:.16g}_Re{Re:g}_steps{steps}.npz"
     if path.exists():
         with np.load(path) as data:
             return tuple(data[key] for key in ("u", "v", "phi", "times", "divergence", "du", "dv"))
     print(f"Running N={grid.nx}, dt={dt:.8g}, CFL={dt/grid.dx:g}, steps={steps}", flush=True)
+
+    # The src solver runs every case except the largest grids, which use the equivalent transforms
+    start, advance = fast_start, fast_advance
+    if grid.nx <= PRODUCTION_MAX_N:
+        factors = factor_systems(grid, dt, Re)
+        start, advance = startup_heun, lambda *state: advance_ab2(*state, factors)
+
     u0, v0, p0 = initialize_state(grid)
-    u, v, phi, nu, nv, old_u, old_v = fast_start(u0, v0, p0, grid, dt, Re)
+    u, v, phi, nu, nv, old_u, old_v = start(u0, v0, p0, grid, dt, Re)
     ds = [np.max(np.abs(divergence(u, v, grid)))]
     dus = [np.max(np.abs(u[grid.u_physical] - u0[grid.u_physical]))]
     dvs = [np.max(np.abs(v[grid.v_physical] - v0[grid.v_physical]))]
     for step in range(2, steps + 1):
         try:
             with np.errstate(over="raise", invalid="raise", divide="raise"):
-                un, vn, pn, nun, nvn = fast_advance(u, v, phi, nu, nv, old_u, old_v, grid, dt, Re)
+                un, vn, pn, nun, nvn = advance(u, v, phi, nu, nv, old_u, old_v, grid, dt, Re)
         except FloatingPointError as error:
             raise StudyInstability(f"CFL={dt/grid.dx:g}: numerical breakdown at t={step*dt:g}") from error
         if not np.all(np.isfinite(un)) or not np.all(np.isfinite(vn)) or max(np.max(abs(un)), np.max(abs(vn))) > 1.e6:
@@ -130,6 +143,31 @@ def study_case(grid, dt, Re, steps):
     times = dt * np.arange(1, steps + 1)
     np.savez_compressed(path, u=u, v=v, phi=phi, times=times, divergence=ds, du=dus, dv=dvs)
     return u, v, phi, times, np.asarray(ds), np.asarray(dus), np.asarray(dvs)
+
+
+def adjacent_grid_rms(coarse, fine):
+    """Return RMS differences between (u, v, pressure) on one grid and the next finer grid."""
+    (cu, cv, cp), (fu, fv, fp) = coarse, fine
+    N = cp.shape[0]
+    faces, centers = np.arange(N + 1) / N, (np.arange(N) + 0.5) / N
+
+    # Fine values are averaged onto the coarse faces and cell centers
+    differences = {
+        "u": (cu - (fu[0::2, ::2] + fu[1::2, ::2]) / 2, faces, centers),
+        "v": (cv - (fv[::2, 0::2] + fv[::2, 1::2]) / 2, centers, faces),
+        "pi": (cp - (fp[0::2, 0::2] + fp[1::2, 0::2] + fp[0::2, 1::2] + fp[1::2, 1::2]) / 4, centers, centers),
+    }
+
+    # The lid corners are singular, so each field is also measured without a 0.25 box there
+    rms = {}
+    for name, (difference, x, y) in differences.items():
+        x, y = np.meshgrid(x, y)
+        kept = difference[~((y > 0.75) & ((x < 0.25) | (x > 0.75)))]
+        if name == "pi":
+            kept = kept - kept.mean()
+        rms[name] = np.sqrt(np.mean(kept**2))
+        rms[f"{name} whole"] = np.sqrt(np.mean(difference**2))
+    return rms
 
 
 failures = []
@@ -267,9 +305,9 @@ def test_time_refinement(grid, Re):
               for inverse_dt in TIME_INVERSE_STEPS]
 
     # Velocity differences should approach a factor of four; correction differences approach two
-    for component, name, lower, upper in ((0, "u", 3.0, 5.0),
-                                         (1, "v", 3.0, 5.0),
-                                         (2, "phi correction", 1.4, 2.8)):
+    for component, name, lower, upper in ((0, "u", 3.8, 4.2),
+                                         (1, "v", 3.8, 4.2),
+                                         (2, "phi correction", 1.8, 2.2)):
         differences = [np.sqrt(np.mean((fields[k][component] - fields[k + 1][component])**2))
                        for k in range(len(fields) - 1)]
         ratios = np.asarray(differences[:-1]) / np.asarray(differences[1:])
@@ -306,18 +344,19 @@ def test_grid_and_cfl_refinement(Re):
               f"max |v|={np.max(np.abs(v[grid.v_physical])):.3e}")
         check_close(f"N={N} fixed-CFL divergence", divergence(u, v, grid),
                     np.zeros(grid.phi_shape), tolerance=1.0e-10)
-        grid_fields.append((u[grid.u_physical], v[grid.v_physical]))
+        grid_fields.append((u[grid.u_physical], v[grid.v_physical],
+                            pressure_from_phi(phi, grid, 0.25 * grid.dx, Re)))
 
-    # Adjacent grids use face averaging in the transverse direction
-    for k, N in enumerate(grid_sizes[1:], start=1):
-        cu, cv = grid_fields[k - 1]
-        fu, fv = grid_fields[k]
-        ru = (fu[0::2, ::2] + fu[1::2, ::2]) / 2
-        rv = (fv[::2, 0::2] + fv[::2, 1::2]) / 2
-        eu, ev = np.sqrt(np.mean((cu - ru)**2)), np.sqrt(np.mean((cv - rv)**2))
-        print(f"N={N//2} versus {N}: RMS(u)={eu:.6e}, RMS(v)={ev:.6e}")
-        check_range(f"N={N} u RMS is finite", eu, 0, 1)
-        check_range(f"N={N} v RMS is finite", ev, 0, 1)
+    # Away from the singular lid corners, velocity should be second order on the finest grids
+    rms = [adjacent_grid_rms(*pair) for pair in zip(grid_fields[:-1], grid_fields[1:])]
+    for name in rms[0]:
+        values = np.array([entry[name] for entry in rms])
+        orders = np.log2(values[:-1] / values[1:])
+        print(f"{name}: RMS differences = {', '.join(f'{value:.3e}' for value in values)}")
+        print(f"{name}: observed orders = {', '.join(f'{order:.2f}' for order in orders)}")
+        if name in ("u", "v"):
+            for N, order in zip(grid_sizes[-3:], orders[-3:]):
+                check_range(f"N={N} {name} spatial order away from corners", order, 1.9, 2.1)
 
     print("\nCFL sensitivity at fixed N=32, final time=10")
     cfl_fields = []
@@ -349,10 +388,23 @@ def test_grid_and_cfl_refinement(Re):
         print(f"CFL={cfl:g} relative to CFL=0.125: RMS differences "
               f"u={differences[0]:.3e}, v={differences[1]:.3e}")
         if cfl <= 1.6:
-            check_range(f"CFL={cfl:g} u sensitivity", differences[0], 0, 1.e-3)
-            check_range(f"CFL={cfl:g} v sensitivity", differences[1], 0, 1.e-3)
+            check_range(f"CFL={cfl:g} u sensitivity", differences[0], 0, 1.e-5)
+            check_range(f"CFL={cfl:g} v sensitivity", differences[1], 0, 1.e-5)
         else:
             print(f"CFL={cfl:g}: large-CFL result is reported as a stability experiment")
+
+
+def test_stored_factors(Re):
+    """Check that stored matrix factors reproduce the direct sparse solves."""
+    print("\nStored matrix factors versus direct solves")
+    grid = Grid2D(nx=SINGLE_N, ny=SINGLE_N, lx=1.0, ly=1.0)
+    dt = 0.25 * grid.dx
+    factors = factor_systems(grid, dt, Re)
+    start = startup_heun(*initialize_state(grid), grid, dt, Re)
+    direct = advance_ab2(*start, grid, dt, Re)
+    stored = advance_ab2(*start, grid, dt, Re, factors)
+    for name, actual, expected in zip(("u", "v", "phi"), stored, direct):
+        check_close(f"stored-factor {name}", actual, expected)
 
 
 def test_transform_equivalence():
@@ -380,6 +432,7 @@ def main():
     grid = Grid2D(nx=SINGLE_N, ny=SINGLE_N, lx=1.0, ly=1.0)
     test_time_steps(grid, dt=0.04 * grid.dx, Re=100.0)
     test_time_refinement(Grid2D(nx=SINGLE_N, ny=SINGLE_N, lx=1.0, ly=1.0), Re=100.0)
+    test_stored_factors(Re=100.0)
     test_transform_equivalence()
     test_grid_and_cfl_refinement(Re=100.0)
 
