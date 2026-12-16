@@ -43,6 +43,8 @@ The lid-driven cavity is a standard benchmark for incompressible-flow solvers. I
 
 The benchmark literature provides reference velocity profiles and flow-field results for comparison. Ghia, Ghia, and Shin \citep{Ghia1982} reported centerline velocity data for Reynolds numbers that include the cases studied here. Botella and Peyret \citep{BotellaPeyret1998} later reported highly accurate spectral results, with extensive data for the cavity flow at \(Re=1000\).
 
+Burggraf \citep{Burggraf1966} examined the structure of the recirculating eddy in a square cavity, and Shankar and Deshpande \citep{Shankar2000} reviewed the fluid mechanics of driven cavities. The numerical method used here builds on the staggered grid of Harlow and Welch \citep{Harlow1965}, the projection method of Chorin \citep{Chorin1968}, and the fractional-step method of Kim and Moin \citep{KimMoin1985}. Brown, Cortez, and Minion \citep{Brown2001} analyzed how boundary conditions and the pressure update affect the accuracy of projection methods.
+
 The objective of this project is to implement a modular Python solver for the nondimensional, unsteady two-dimensional Navier--Stokes equations on a staggered grid. The solver starts from rest, advances the flow with a moving lid, and computes the steady cavity solution for \(Re=100,\ 400,\ 1000\). The work includes verification of the discrete operators and solver, grid and time-step studies, and comparison of the computed steady solutions with published benchmark data.
 
 The report first defines the physical problem and nondimensional equations. It then presents the grid, discrete operators, boundary treatment, time integration, and sparse systems. Verification results are followed by the cavity-flow results and benchmark comparisons.
@@ -489,7 +491,7 @@ The pressure-correction equation has a constant nullspace. The value in the bott
 =
 \phi^{n+1}-\frac{\Delta t}{2Re}L_\phi\phi^{n+1},
 \]
-and its spatial mean is removed. For the steady cavity pressure plots, the pressure is shifted to zero at the cavity center.
+and its spatial mean is removed. For the steady cavity pressure plots, the mean pressure of the four central cells is subtracted, which sets the pressure to zero at the cavity center.
 
 \subsection{Sparse systems and implementation}
 
@@ -499,7 +501,7 @@ n_u=n_v=(N+2)(N+1),
 \qquad
 n_\phi=(N+2)^2.
 \]
-The sparse matrices are assembled from coordinate triplets and converted to CSR format. For fixed grid size, time step, and Reynolds number, their LU factors are reused as the right-hand sides change over time.
+The sparse matrices are assembled from coordinate triplets and converted to CSR format. The implementation uses NumPy arrays and the sparse LU solver in SciPy. For fixed grid size, time step, and Reynolds number, the LU factors of the matrices are reused as the right-hand sides change over time.
 
 The sparsity figure uses a unit-square \(16\times16\) illustrative grid. Its velocity systems each have 306 unknowns, and its pressure-correction system has 324. Table~\ref{tab:system-sizes} gives the counts for that grid and the production grids.
 
@@ -613,31 +615,49 @@ The sparse systems for the \(u\)-predictor, \(v\)-predictor, and pressure correc
 
 \subsection{Time-stepping and refinement studies}
 
-The solver was checked from initialization through its projected Heun startup and subsequent AB2 steps. The temporal-refinement study holds the grid and final time fixed, then compares successive time-step refinements using RMS differences in \(u\), \(v\), and the pressure \(\pi\). Figure~\ref{fig:verify-temporal-refinement} plots each comparison at the larger time step \(\Delta t\); each point compares the solutions at \(\Delta t\) and \(\Delta t/2\). The velocity differences approach a factor of four under time-step halving, while the pressure differences approach a factor of two.
+The solver was checked from initialization through its projected Heun startup and subsequent AB2 steps. Table~\ref{tab:study-settings} lists the settings of the three studies, which all use \(Re=100\).
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Settings of the refinement and CFL studies at \(Re=100\), where \(t_f\) is the final time.}
+    \label{tab:study-settings}
+    \vspace{8pt}
+    \begin{tabular}{lll}
+        \toprule
+        Study & Fixed settings & Varied quantity \\
+        \midrule
+        Temporal & \(N=32,\ t_f=0.125\) & \(\Delta t=1/16\) to \(1/4096\), halved each time \\
+        Grid & \(\mathrm{CFL}=0.25,\ t_f=0.125\) & \(N=4\) to \(1024\), doubled each time \\
+        CFL & \(N=32,\ t_f=10\) & \(\mathrm{CFL}=0.25\) to \(2.5\), reference \(0.125\) \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+The temporal-refinement study holds the grid and final time fixed, then compares successive time-step refinements using RMS differences in \(u\), \(v\), and the pressure \(\pi\). Figure~\ref{fig:verify-temporal-refinement} plots each comparison at the larger time step \(\Delta t\); each point compares the solutions at \(\Delta t\) and \(\Delta t/2\). Each time \(\Delta t\) is halved, the velocity differences decrease by a factor approaching four, which corresponds to second-order accuracy, while the pressure differences decrease by a factor approaching two, which corresponds to first-order accuracy. First-order pressure is expected here because the scheme treats the pressure with an implicit Euler step \citep{Bisetti2025}. It is not a property of all projection methods; the pressure accuracy depends on the pressure update and the boundary treatment \citep{Brown2001}.
 
 \begin{figure}[tbp]
 \centering
-\includegraphics[width=\textwidth]{solver_temporal_refinement.pdf}
+\includegraphics[width=0.9\textwidth]{solver_temporal_refinement.pdf}
 \caption{Temporal refinement using RMS differences between successive solutions. Each point compares the solutions at \(\Delta t\) and \(\Delta t/2\), and is plotted at the larger time step \(\Delta t\).}
 \label{fig:verify-temporal-refinement}
 \end{figure}
 
-The grid-refinement study holds the lid-based CFL and final time fixed. Solutions on adjacent grids are compared after restricting the finer-grid fields to the coarser grid. A small box at each lid corner is excluded from the differences because the lid velocity is discontinuous there. Figure~\ref{fig:verify-grid-refinement} plots each comparison at the finer resolution \(N\); each point compares the solution on grid \(N\) with the one on grid \(N/2\).
+The grid-refinement study holds the lid-based CFL and final time fixed, so the grid spacing and the time step decrease together and the study measures combined spatial and temporal refinement. Solutions on adjacent grids are compared after restricting the finer-grid fields to the coarser grid. A small box at each lid corner is excluded from the differences because the lid velocity is discontinuous there. Figure~\ref{fig:verify-grid-refinement} plots each comparison at the finer resolution \(N\); each point compares the solution on grid \(N\) with the one on grid \(N/2\).
 
-The \(N=512\) and \(N=1024\) solutions used a transform-based solver that solves the same discrete equations and matches the main solver to rounding error. Each excluded box is \(1/32\times1/32\), and together they cover 0.2\% of the cavity area. With these boxes excluded, the observed orders on the finest grids are 2.04 for \(u\) and 2.05 for \(v\). For the velocities, the boxes contain interior points only from the plotted \(N=128\) onward, so the points at coarser resolutions still include the corner effect. Over the whole cavity, the corner singularities reduce the velocity order to about one.
+The \(N=512\) and \(N=1024\) solutions used a transform-based solver that solves the same discrete equations. It was checked against the sparse solver on \(N=8\), \(16\), and \(32\) grids and matches it to rounding error. Each excluded box is \(1/32\times1/32\), and together they cover 0.2\% of the cavity area. With these boxes excluded, the observed orders on the finest grids are 2.04 for \(u\) and 2.05 for \(v\). For the velocities, the boxes contain interior points only from the plotted \(N=128\) onward, so the points at coarser resolutions still include the corner effect. Over the whole cavity, the corner singularities reduce the velocity order to about one.
 
 \begin{figure}[tbp]
 \centering
-\includegraphics[width=\textwidth]{solver_grid_refinement.pdf}
+\includegraphics[width=0.9\textwidth]{solver_grid_refinement.pdf}
 \caption{Grid refinement using RMS differences between adjacent solutions. Each point compares the solution on grid \(N\) with the one on grid \(N/2\), and is plotted at the finer resolution \(N\). A \(1/32\times1/32\) box at each lid corner is excluded from all differences.}
 \label{fig:verify-grid-refinement}
 \end{figure}
 
-The CFL-sensitivity study compares velocity fields from runs on a fixed grid and at a common final time. RMS differences are measured relative to the run with the smallest CFL value. This study shows how the time-step choice affects the computed transient and identifies cases in which the solver detects instability. Figure~\ref{fig:verify-cfl-sensitivity} shows that the differences remain below \(10^{-5}\) up to \(\mathrm{CFL}=1.6\). They rise to about 0.12 in \(u\) and 0.16 in \(v\) at \(\mathrm{CFL}=2.0\), and the run at \(\mathrm{CFL}=2.5\) is unstable.
+The CFL-sensitivity study compares velocity fields from runs on a fixed grid and at a common final time. RMS differences are measured relative to the run with the smallest CFL value. This study shows how the time-step choice affects the computed transient and identifies cases in which the solver detects instability. Figure~\ref{fig:verify-cfl-sensitivity} shows that the differences remain below \(10^{-5}\) up to \(\mathrm{CFL}=1.6\). They rise to about 0.12 in \(u\) and 0.16 in \(v\) at \(\mathrm{CFL}=2.0\), and the run at \(\mathrm{CFL}=2.5\) is unstable. These results apply to this case and do not establish a general stability limit.
 
 \begin{figure}[tbp]
 \centering
-\includegraphics[width=\textwidth]{solver_cfl_sensitivity.pdf}
+\includegraphics[width=0.9\textwidth]{solver_cfl_sensitivity.pdf}
 \caption{RMS velocity differences in the CFL-sensitivity study relative to the smallest-CFL run on the same grid.}
 \label{fig:verify-cfl-sensitivity}
 \end{figure}
@@ -750,7 +770,38 @@ At \(Re=1000\), both bottom corner vortices are larger, the primary vortex cente
     \label{fig:cavity-re1000}
 \end{figure}
 
-For a quantitative comparison, the numerical centerline profiles on the \(N=128\) grid were evaluated at the benchmark coordinates using cubic-spline interpolation. Table~\ref{tab:centerline-rms} reports the resulting root-mean-square (RMS) differences. These values are differences from the tabulated benchmark profiles, not errors against an exact solution. The \(N=128\) grid matches the \(129\times129\) points used by Ghia et al. On the \(N=256\) grid at \(Re=1000\), the differences from Botella and Peyret decrease to \(1.94\times10^{-3}\) in \(u\) and \(2.07\times10^{-3}\) in \(v\).
+Table~\ref{tab:vortices} summarizes how the vortices change with the Reynolds number. As \(Re\) increases, convection becomes stronger relative to diffusion. The primary vortex strengthens, and its center moves from the upper right toward the cavity center. The vorticity in its core becomes nearly uniform, while the layers near the walls become thinner. Both bottom corner vortices also strengthen, and the bottom-right vortex is the stronger of the two in all three cases.
+
+The stream function is computed by integrating \(u\) upward from \(\psi=0\) at the bottom wall. The primary vortex center is the grid node with the smallest \(\psi\), and the corner-vortex values are the largest \(\psi\) in the bottom-left and bottom-right quarters of the cavity. The computed primary centers are within one grid spacing of the Ghia et al. positions in each direction, and the primary \(\psi\) values differ from both references by less than 0.6\%.
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Primary vortex center and stream-function extrema of the primary and bottom corner vortices. Present values are from the \(N=256\) grid.}
+    \label{tab:vortices}
+    \vspace{8pt}
+    \setlength{\tabcolsep}{5pt}
+    \begin{tabular}{cccccc}
+        \toprule
+        \(Re\) & Source & Primary center \((x,y)\) & Primary \(\psi\) & Bottom-left \(\psi\) & Bottom-right \(\psi\) \\
+        \midrule
+        100  & Present            & \((0.6172,\ 0.7383)\) & \(-0.1035\) & \(1.86\times10^{-6}\) & \(1.28\times10^{-5}\) \\
+             & Ghia et al.        & \((0.6172,\ 0.7344)\) & \(-0.1034\) & -- & -- \\
+        400  & Present            & \((0.5547,\ 0.6055)\) & \(-0.1138\) & \(1.45\times10^{-5}\) & \(6.45\times10^{-4}\) \\
+             & Ghia et al.        & \((0.5547,\ 0.6055)\) & \(-0.1139\) & -- & -- \\
+        1000 & Present            & \((0.5313,\ 0.5664)\) & \(-0.1183\) & \(2.31\times10^{-4}\) & \(1.73\times10^{-3}\) \\
+             & Ghia et al.        & \((0.5313,\ 0.5625)\) & \(-0.1179\) & -- & -- \\
+             & Botella and Peyret & \((0.5308,\ 0.5652)\) & \(-0.1189\) & -- & -- \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+For a quantitative comparison, the numerical centerline profiles on the \(N=128\) grid were evaluated at the benchmark coordinates using cubic-spline interpolation. Table~\ref{tab:centerline-rms} reports the resulting root-mean-square (RMS) differences. These values are differences from the tabulated benchmark profiles, not errors against an exact solution. The \(N=128\) grid has the same spacing as the \(129\times129\) grid of Ghia et al., although the variable locations differ because the present grid is staggered. On the \(N=256\) grid at \(Re=1000\), the differences from Botella and Peyret decrease to \(1.94\times10^{-3}\) in \(u\) and \(2.07\times10^{-3}\) in \(v\).
+
+The steady centerline profiles also converge with grid refinement. The profiles were interpolated with cubic splines to 181 equally spaced points from 0.05 to 0.95. With \(D_{N,2N}\) the RMS difference between the profiles on grids \(N\) and \(2N\), the observed order is
+\[
+p=\log_2\left(\frac{D_{64,128}}{D_{128,256}}\right).
+\]
+The orders for \(u\) and \(v\) are 2.04 at \(Re=100\), 2.01 at \(Re=400\), and 1.93 and 1.94 at \(Re=1000\).
 
 \begin{table}[!htbp]
     \centering
@@ -795,6 +846,36 @@ doi: 10.1016/0021-9991(82)90058-4.
 O. Botella and R. Peyret, ``Benchmark spectral results on the lid-driven cavity flow,''
 \textit{Computers \& Fluids}, vol. 27, no. 4, pp. 421--433, 1998,
 doi: 10.1016/S0045-7930(98)00002-4.
+
+\bibitem{Burggraf1966}
+O. R. Burggraf, ``Analytical and numerical studies of the structure of steady separated flows,''
+\textit{Journal of Fluid Mechanics}, vol. 24, no. 1, pp. 113--151, 1966,
+doi: 10.1017/S0022112066000545.
+
+\bibitem{Shankar2000}
+P. N. Shankar and M. D. Deshpande, ``Fluid mechanics in the driven cavity,''
+\textit{Annual Review of Fluid Mechanics}, vol. 32, pp. 93--136, 2000,
+doi: 10.1146/annurev.fluid.32.1.93.
+
+\bibitem{Harlow1965}
+F. H. Harlow and J. E. Welch, ``Numerical calculation of time-dependent viscous incompressible flow of fluid with free surface,''
+\textit{The Physics of Fluids}, vol. 8, no. 12, pp. 2182--2189, 1965,
+doi: 10.1063/1.1761178.
+
+\bibitem{Chorin1968}
+A. J. Chorin, ``Numerical solution of the Navier--Stokes equations,''
+\textit{Mathematics of Computation}, vol. 22, no. 104, pp. 745--762, 1968,
+doi: 10.1090/S0025-5718-1968-0242392-2.
+
+\bibitem{KimMoin1985}
+J. Kim and P. Moin, ``Application of a fractional-step method to incompressible Navier--Stokes equations,''
+\textit{Journal of Computational Physics}, vol. 59, no. 2, pp. 308--323, 1985,
+doi: 10.1016/0021-9991(85)90148-2.
+
+\bibitem{Brown2001}
+D. L. Brown, R. Cortez, and M. L. Minion, ``Accurate projection methods for the incompressible Navier--Stokes equations,''
+\textit{Journal of Computational Physics}, vol. 168, no. 2, pp. 464--499, 2001,
+doi: 10.1006/jcph.2001.6715.
 
 \bibitem{Bisetti2025}
 F. Bisetti, \textit{Introduction to Computational Fluid Dynamics},
