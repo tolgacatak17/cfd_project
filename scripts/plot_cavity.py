@@ -80,8 +80,6 @@ def plot_velocity_fields(case):
     dx = float(case["x_primary"][1] - case["x_primary"][0])
     dy = float(case["y_primary"][1] - case["y_primary"][0])
     x_primary, y_primary = case["x_primary"], case["y_primary"]
-    x_dual = (x_primary[:-1] + x_primary[1:]) / 2
-    y_dual = (y_primary[:-1] + y_primary[1:]) / 2
     u, v = case["u"], case["v"]
 
     # Cell-center speed uses the arithmetic face averages of the staggered fields
