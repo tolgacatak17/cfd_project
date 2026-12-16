@@ -92,7 +92,7 @@ def apply_phi_ghost_bcs(phi_np1, u_star, v_star, dt, grid, a=1, b=0, g_u_left=0,
                     - 4 * b * v_star[1, 1:-1] + b * v_star[2, 1:-1]) - (2 * dy * a + 7 * b) * phi_np1[1, 1:-1] 
                     + 5 * b * phi_np1[2, 1:-1] - b * phi_np1[3, 1:-1]) / (-(2 * dy * a + 3 * b))
 
-    phi_np1[-1, 1:-1] = ((dy / dt) * (-2 * dy * g_v_top + (2 * dy * a + 3 * b) * v_star[-1, 1:-1] 
+    phi_np1[-1, 1:-1] = ((-dy / dt) * (-2 * dy * g_v_top + (2 * dy * a + 3 * b) * v_star[-1, 1:-1] 
                     - 4 * b * v_star[-2, 1:-1] + b * v_star[-3, 1:-1]) - (2 * dy * a + 7 * b) * phi_np1[-2, 1:-1] 
                     + 5 * b * phi_np1[-3, 1:-1] - b * phi_np1[-4, 1:-1]) / (-(2 * dy * a + 3 * b))
 
@@ -101,6 +101,6 @@ def apply_phi_ghost_bcs(phi_np1, u_star, v_star, dt, grid, a=1, b=0, g_u_left=0,
                     - 4 * b * u_star[1:-1, 1] + b * u_star[1:-1, 2]) - (2 * dx * a + 7 * b) * phi_np1[1:-1, 1] 
                     + 5 * b * phi_np1[1:-1, 2] - b * phi_np1[1:-1, 3]) / (-(2 * dx * a + 3 * b))
 
-    phi_np1[1:-1, -1] = ((dx / dt) * (-2 * dx * g_u_right + (2 * dx * a + 3 * b) * u_star[1:-1, -1] 
+    phi_np1[1:-1, -1] = ((-dx / dt) * (-2 * dx * g_u_right + (2 * dx * a + 3 * b) * u_star[1:-1, -1] 
                     - 4 * b * u_star[1:-1, -2] + b * u_star[1:-1, -3]) - (2 * dx * a + 7 * b) * phi_np1[1:-1, -2] 
                     + 5 * b * phi_np1[1:-1, -3] - b * phi_np1[1:-1, -4]) / (-(2 * dx * a + 3 * b))

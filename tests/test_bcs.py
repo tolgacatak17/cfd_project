@@ -274,8 +274,8 @@ def test_phi_ghost_bcs(grid, a, b, data, dt, seed):
         + (2 * dy * a + 7 * b) * phi_np1[1, 1:-1]
         - 5 * b * phi_np1[2, 1:-1] + b * phi_np1[3, 1:-1] - bottom_rhs,
     )
-    top_rhs = (-2 * dy**2 / dt * data["g_v_top"]
-               + dy / dt * ((2 * dy * a + 3 * b) * v_star[-1, 1:-1]
+    top_rhs = (2 * dy**2 / dt * data["g_v_top"]
+               - dy / dt * ((2 * dy * a + 3 * b) * v_star[-1, 1:-1]
                             - 4 * b * v_star[-2, 1:-1]
                             + b * v_star[-3, 1:-1]))
     check_residual(
@@ -294,8 +294,8 @@ def test_phi_ghost_bcs(grid, a, b, data, dt, seed):
         + (2 * dx * a + 7 * b) * phi_np1[1:-1, 1]
         - 5 * b * phi_np1[1:-1, 2] + b * phi_np1[1:-1, 3] - left_rhs,
     )
-    right_rhs = (-2 * dx**2 / dt * data["g_u_right"]
-                 + dx / dt * ((2 * dx * a + 3 * b) * u_star[1:-1, -1]
+    right_rhs = (2 * dx**2 / dt * data["g_u_right"]
+                 - dx / dt * ((2 * dx * a + 3 * b) * u_star[1:-1, -1]
                               - 4 * b * u_star[1:-1, -2]
                               + b * u_star[1:-1, -3]))
     check_residual(
